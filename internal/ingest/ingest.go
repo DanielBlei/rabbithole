@@ -242,6 +242,31 @@ func run(
 		runBatches += batchCount(len(p.unseen), cfg.Inference.BatchSize)
 	}
 
+	// One accounting record per enabled feed — including feeds that fetched
+	// nothing, failed to fetch, or had nothing new to score — so the log alone
+	// answers what each feed contributed. Emitted as a pass of its own before
+	// scoring setup: loadScoringContext and scorer resolution can both abort the
+	// run, and the per-feed counts are already known from results and prepared,
+	// so a failed run still accounts for every feed. raw is what the fetch
+	// returned, filtered what survived the age window and item cap, new the
+	// candidates actually scored, skipped what dedup removed. A fetch failure
+	// is a plain boolean: transport errors can embed the full request URL,
+	// credentials in query parameters included, so the raw error string must
+	// not reach the log.
+	//
+	// This pass also precomputes each feed's batch total. The run-wide pool
+	// completes batches in completion order, not feed order, so the per-feed
+	// progress line needs its own exact "of" from the pre-pass.
+	feedBatchTotals := make([]int, len(active))
+	for i, f := range active {
+		p := prepared[i]
+		feedBatchTotals[i] = batchCount(len(p.unseen), cfg.Inference.BatchSize)
+		logger.Info().Str("feed", f.Name).
+			Int("raw", p.raw).Int("filtered", p.fetched).
+			Int("new", len(p.unseen)).Int("skipped", p.skipped).
+			Bool("fetch_failed", results[i].Err != nil).
+			Msg("feed accounting")
+	}
 	scoringContext := rank.ProfileContext(activeProfile.Content)
 	if len(candidates) > 0 {
 		scoringContext, err = loadScoringContext(
@@ -259,27 +284,8 @@ func run(
 	// accurate counts for the feeds already completed, instead of resetting
 	// everything to zero.
 	outcome := Outcome{Sites: iconSites(active, results)}
-
-	// One accounting record per enabled feed — including feeds that fetched
-	// nothing, failed to fetch, or had nothing new to score — so the log alone
-	// answers what each feed contributed. raw is what the fetch returned,
-	// filtered what survived the age window and item cap, new the candidates
-	// actually scored, skipped what dedup removed. A fetch failure is a plain
-	// boolean: transport errors can embed the full request URL, credentials in
-	// query parameters included, so the raw error string must not reach the log.
-	//
-	// This pass also precomputes each feed's batch total. The run-wide pool
-	// completes batches in completion order, not feed order, so the per-feed
-	// progress line needs its own exact "of" from the pre-pass.
-	feedBatchTotals := make([]int, len(active))
 	for i, f := range active {
 		p := prepared[i]
-		feedBatchTotals[i] = batchCount(len(p.unseen), cfg.Inference.BatchSize)
-		logger.Info().Str("feed", f.Name).
-			Int("raw", p.raw).Int("filtered", p.fetched).
-			Int("new", len(p.unseen)).Int("skipped", p.skipped).
-			Bool("fetch_failed", results[i].Err != nil).
-			Msg("feed accounting")
 		if p.raw == 0 {
 			continue
 		}
