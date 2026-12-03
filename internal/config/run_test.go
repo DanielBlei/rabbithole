@@ -188,6 +188,39 @@ func TestGroupStoriesImportKeepsTheSetting(t *testing.T) {
 	}
 }
 
+func TestAdaptiveRankingImportKeepsTheSetting(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		wantPtr *bool
+		wantOn  bool
+	}{
+		{"omitted stays unset and defaults on", "", nil, true},
+		{"enabled is imported", "adaptive_ranking: true\n", boolp(true), true},
+		{"disabled is imported", "adaptive_ranking: false\n", boolp(false), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, err := ParseFile([]byte(tt.yaml))
+			if err != nil {
+				t.Fatalf("ParseFile: %v", err)
+			}
+			run, _, _, _ := f.Split()
+			if run.AdaptiveRankingEnabled() != tt.wantOn {
+				t.Errorf("AdaptiveRankingEnabled() = %v, want %v", run.AdaptiveRankingEnabled(), tt.wantOn)
+			}
+			switch {
+			case tt.wantPtr == nil && run.AdaptiveRanking != nil:
+				t.Errorf("AdaptiveRanking = %v, want nil (omitted)", *run.AdaptiveRanking)
+			case tt.wantPtr != nil && run.AdaptiveRanking == nil:
+				t.Errorf("AdaptiveRanking = nil, want %v", *tt.wantPtr)
+			case tt.wantPtr != nil && *run.AdaptiveRanking != *tt.wantPtr:
+				t.Errorf("AdaptiveRanking = %v, want %v", *run.AdaptiveRanking, *tt.wantPtr)
+			}
+		})
+	}
+}
+
 func TestAdaptiveRankingFalseRoundTrips(t *testing.T) {
 	cfg := Config{AdaptiveRanking: boolp(false)}
 	raw, err := cfg.Marshal()
