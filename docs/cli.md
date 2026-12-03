@@ -303,6 +303,8 @@ rabbithole items prune [--all | --source NAME [--since D] [--before D]] [--inclu
   continue past individual failures and report the number that failed.
 - `rate` and `note` apply to a single item, as one value cannot meaningfully apply to
   several. `note` requires no quoting; trailing arguments are joined.
+- `rate` stores 0-10. Adaptive ranking uses only the explicit thumb values `10` and `0`;
+  intermediate ratings still display and sort, but are not feedback examples.
 - `prune` deletes items, and only items: one source, everything past a certain age, or a
   window combining both. Todos, ideas, feed health and run history are untouched, so it is
   the way to clean up a feed without starting the database over.

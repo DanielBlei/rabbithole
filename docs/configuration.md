@@ -119,7 +119,7 @@ Every field is optional. A setting you leave out takes its default, now and in l
 |---|---|---|
 | `user` | Name shown in the web UI's shell prompt | OS login name |
 | `group_stories` | Show feed items that cover the same story together. `false` lists every item on its own. A `?grouped=1` or `?grouped=0` in the feed address overrides it for that view | `true` |
-| `adaptive_ranking` | Add a bounded set of recent explicit thumbs-up/thumbs-down ratings to the scoring prompt. `false` keeps scoring profile-only | `true` |
+| `adaptive_ranking` | Add bounded recent explicit ratings to the scoring context, see [Adaptive ranking](#adaptive-ranking). `false` keeps scoring profile-only | `true` |
 | `inference.provider` | `ollama` \| `vllm` \| `openai` \| `heuristic` | `ollama` |
 | `inference.host` | Inference server URL | `http://localhost:11434` |
 | `inference.model` | Model name | `qwen3.5:4b` |
@@ -153,6 +153,33 @@ negative values are rejected. `max_text_bytes` is a byte budget and must be at l
 set: the extractor needs 400 Unicode characters, and one UTF-8 character can occupy up to 4
 bytes. That floor keeps ordinary multibyte articles usable but does not guarantee that every
 article succeeds.
+
+### Adaptive ranking
+
+`adaptive_ranking` is on by default. When it is off, scoring is exactly profile-only: no
+feedback section is added to the prompt and no feedback provenance is recorded.
+
+Adaptive ranking uses only explicit thumbs-up (`user_score` 10) and thumbs-down (`user_score`
+0) ratings; intermediate ratings accepted by the `items rate` command are ignored. A rating is
+eligible after the item is stored, and clearing it removes it from the context. The context
+activates once at least three eligible ratings exist; one-sided feedback works, and up to five
+positive and five negative examples are selected. Examples are newest first by publication
+date, falling back to first-seen date, with item ID as a deterministic tie-break.
+Below that threshold the prompt is the same profile-only prompt used when the setting is off.
+
+Each example carries its title, source, stored summary, explicit rating and optional reader
+note. A field is capped at 500 runes and the whole feedback section at 4,000 runes; the profile
+and the articles being scored are not truncated by that budget. Selected example text and
+notes are sent to the configured inference provider, including a remote one, as part of the
+scoring prompt. The profile remains authoritative and feedback cannot override it.
+
+A rating change affects the next ingest or explicit rescore only. Existing scores keep their
+original provenance and are not automatically recomputed. The promptless `heuristic` provider
+cannot use ratings: it stays profile-only and records no feedback provenance. Settings →
+Profiles shows the current state: **Off** (setting disabled), **Profile-only** (heuristic
+provider), **Collecting** (fewer than three explicit ratings are stored), **Active**, or
+**Unavailable** (the count or setting could not be read). The count beside it is the number of
+explicit 0/10 ratings stored, not the number of examples a particular run used.
 
 A file may also carry `ingest.since`, which is not a stored setting. It is an import-only alias for the
 [feed defaults](#feeds) `since`: importing the file sets it there. See [Deprecated keys](#deprecated-keys).
@@ -854,7 +881,9 @@ Running one role that can do both is fine, and is what a single-machine install 
 ## Interest profile
 
 Your profile is plain Markdown that says what you want to read. It is sent with every scoring
-batch and is the biggest influence on how items rank.
+batch and is the biggest influence on how items rank. Explicit feedback supplements this
+profile when adaptive ranking is enabled; it never replaces or overrides it (see
+[Adaptive ranking](#adaptive-ranking)).
 
 > **Tip:** be specific, and say what you do not want as well as what you do. "Kubernetes operators,
 > KubeVirt, Go internals, not funding rounds or product launches" ranks far better than "AI and
