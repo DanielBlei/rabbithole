@@ -4,9 +4,26 @@
 package web
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+// TestFeedBulkJavaScript runs the browser script against a tiny local DOM, so
+// the behavioral contract is reproducible rather than living in an ad-hoc
+// harness. Node is part of the CI runners; a developer without it still gets
+// the Go and markup coverage.
+func TestFeedBulkJavaScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	cmd := exec.Command(node, "--test", "testdata/bulk.test.mjs")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node --test: %v\n%s", err, out)
+	}
+}
 
 func TestFeedBulkBar(t *testing.T) {
 	w := newTestWeb(t)
