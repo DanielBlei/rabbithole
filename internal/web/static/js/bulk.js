@@ -105,7 +105,7 @@
 
   document.addEventListener('keydown', function(e){
     if (e.key !== 'Escape') return;
-    if (selected.size === 0) return;
+    if (selected.size === 0 && bulkFailed === 0) return;
     clearSelection();
     e.preventDefault();
   });
@@ -197,7 +197,10 @@
     bulkBar.querySelectorAll('button').forEach(function(b){ b.disabled = true; });
     var failed = 0;
     Promise.all(tasks.map(function(t){
-      return fetch(t.url, {method:'POST', credentials:'same-origin', headers:{'HX-Request':'true'}})
+      return fetch(t.url, {method:'POST', credentials:'same-origin', headers:{
+        'HX-Request':'true',
+        'HX-Current-URL':window.location.href
+      }})
         .then(function(res){
           var redirect = res.headers.get('HX-Redirect');
           if (redirect) {
