@@ -63,6 +63,10 @@ fields, the three `llm_feedback_*` provenance fields, `user_score` and `publishe
 omitted when unset. Rows scored before profile or feedback provenance was added remain
 readable and simply omit the missing fields.
 
+The `llm_feedback_*` fields describe the adaptive context recorded for that score: counts of
+selected examples and a hash over their identities and polarity, not the prompt text. They are
+absent for profile-only scores, including those from the heuristic scorer.
+
 ## GET /api/sources
 
 Returns distinct source names with item counts:

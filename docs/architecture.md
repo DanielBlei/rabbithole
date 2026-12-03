@@ -53,9 +53,9 @@ flowchart TD
     C -- no --> D[skip]
     C -- yes --> E[title + source + summary<br/>summary capped at 1500 chars]
     E --> F[group into batches<br/>batch_size per request]
-    F --> G[send with your profile<br/>max_parallel requests in flight]
+    F --> G[send with your profile and<br/>optional feedback snapshot<br/>max_parallel requests in flight]
     G --> H[score 0-10 + a reason,<br/>as JSON of a fixed shape]
-    H --> I[(store: score, reason, model,<br/>profile id/name/hash)]
+    H --> I[(store: score, reason, model,<br/>profile and feedback provenance)]
 ```
 
 **What gets sent.** Three things per item: the source name, the title, and the normalized
@@ -63,12 +63,21 @@ summary supplied by the source. The scorer does not fetch the linked full text, 
 a judgement on the metadata or summary available from RSS/Atom or the academic provider.
 The summary is capped at 1,500 characters before scoring.
 
+**Adaptive context.** With `adaptive_ranking` enabled, a run snapshots a bounded set of
+explicitly rated articles once, before scoring begins, and reuses that immutable context for
+every batch in the run. Items in the current ingest or rescore are excluded, so an article
+cannot coach its own score. The active profile remains authoritative; the examples only
+illustrate how the reader has applied it. Ingest and explicit rescore each take a fresh
+snapshot, while a rating change never rewrites historical scores or starts a rescore. The
+selection policy and prompt limits live in [configuration.md](configuration.md#adaptive-ranking).
+
 **How it's grouped.** Articles are gathered into batches of `batch_size` and each batch is one
 request, with at most `max_parallel` requests in flight across every feed in the run — the
 ceiling is run-wide, not per feed. Both default to 1: a small local model reads
 one article better than five, and Ollama queues concurrent requests anyway. Raise them against
 a bigger model or an endpoint that genuinely serves in parallel, such as vLLM. Your profile
-goes with every request, since the question is always "worth reading for this reader".
+goes with every request, since the question is always "worth reading for this reader"; when
+adaptive ranking is active, the bounded feedback snapshot rides with it too.
 
 **What comes back.** A score from 0 to 10 and a sentence or two of reasoning per article, as
 JSON in a fixed shape that the inference server enforces while the model writes rather than
@@ -97,6 +106,7 @@ next run without a restart:
 | Step | Knobs |
 |---|---|
 | What's eligible | a feed's own `since` and `max_items`, then the feed defaults, then 7d |
+| What informs it | `adaptive_ranking`; up to five explicit 0/10 ratings per polarity |
 | How much text | the 1,500-character cap (fixed), `model_tuning.num_ctx` for how much the model actually reads |
 | How it's split | `inference.batch_size`, `inference.max_parallel` |
 | How much reply | `model_tuning.tokens_per_item`, `tokens_overhead`, `reason_max_chars`, and `tokens_thinking` when `think` is on |
@@ -203,7 +213,8 @@ internal/profile      built-in Default, profile text validation/editor format an
 internal/profilemgr   built-in + stored composition, legacy bootstrap and active resolution
 internal/ingest       source dispatch -> fetch -> filter -> score -> record cycle, plus the background run manager
 internal/feeds        RSS/Atom normalization plus academic providers (arXiv, Crossref, Semantic Scholar)
-internal/rank         Scorer interface, prompt/JSON parsing, batching, selection, heuristic
+internal/feedback     bounded selection of explicit ratings for adaptive scoring
+internal/rank         Scorer interface, scoring-context and prompt construction, batching, heuristic
 internal/classify     Classifier interface, classification prompt/schema, strict parser, background worker
 internal/tags         content-tag slug normalization, validation and keyword-wins deduplication
 internal/inference    provider factory (ollama | openai | vllm | heuristic)
@@ -232,8 +243,6 @@ scripts/              install.sh (the release installer) and a throwaway Postgre
 
 - **More source types**: `blog` and `news` (reserved in the feed schema, skipped by ingest
   today), including ordinary pages that publish no feed.
-- **Adaptive ranking**: feed `status`/`user_score`/`user_note` history (recorded via
-  `items` or the API) back into the scoring prompt as liked/disliked examples.
 - **Scheduled deep dives**: automatic full-text analysis of top-N items. Today the Decision
   Brief is strictly on demand, one explicit dive at a time.
 - **Scheduling & delivery**: systemd timer or cron to run ingest unattended, plus email,

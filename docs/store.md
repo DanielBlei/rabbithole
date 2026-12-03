@@ -250,6 +250,9 @@ The core table: one row per article ever seen, whether or not it was scored.
 | `llm_profile_id` | TEXT | Stable profile identity used for this score; NULL on historical rows |
 | `llm_profile_name` | TEXT | Display name captured at scoring time |
 | `llm_profile_hash` | TEXT | SHA-256 of the exact comment-stripped profile text used |
+| `llm_feedback_positive` | INTEGER | Selected thumbs-up examples (rating 10) used for this score; NULL when no feedback was used |
+| `llm_feedback_negative` | INTEGER | Selected thumbs-down examples (rating 0) used for this score; NULL when no feedback was used |
+| `llm_feedback_hash` | TEXT | SHA-256 over selected example IDs and polarity; NULL when no feedback was used |
 | `digested_on` | DATE | Run day the item's score was produced |
 | `status` | TEXT | `unread` \| `read` \| `skipped` |
 | `user_score` | INTEGER | 0 to 10, your own rating; outranks `llm_score` in sorting |
@@ -263,9 +266,9 @@ Indexes: `digested_on`, `created_at`, `bookmarked`.
 than by the schema:
 
 - **Model-owned**: `llm_score`, `llm_score_reason`, `llm_score_model`, the three
-  `llm_profile_*` columns and `digested_on`. `Record` writes them during ingest;
-  `ReplaceItemScores` replaces score/provenance fields during an explicit rescore without
-  changing `digested_on`.
+  `llm_profile_*` columns, the three `llm_feedback_*` columns and `digested_on`. `Record`
+  writes them during ingest; `ReplaceItemScores` replaces score/provenance fields during an
+  explicit rescore without changing `digested_on`.
 - **User-owned**: `status`, `user_score`, `user_note`, `bookmarked`. Only `UpdateUserState`
   writes these, and it is the single mutation path shared by the CLI and the HTTP handlers.
 
@@ -279,12 +282,23 @@ distinguishes two versions that share one stable profile ID. Rows from before sc
 keep NULL provenance and remain readable. An explicit recent-item rescore replaces provenance
 with the exact active-profile snapshot used by that operation.
 
+Feedback provenance is historical metadata in the same way. The counts are the number of
+selected positive and negative examples, after excluding the current operation's candidates
+and applying the five-per-polarity cap; they are not a count of every rating in the store.
+`llm_feedback_hash` is a SHA-256 over a fixed policy-version prefix plus the selected example
+IDs and their polarity, not over the example text or the assembled prompt. It is stable for the
+same selection and changes when the selected identities or their polarity change. Profile-only
+scores, and scores from the promptless heuristic scorer, keep all three columns NULL. Rows from
+before schema version 5 keep NULL and remain readable. An explicit rescore replaces them with
+the context used by that operation; a rating change by itself leaves old scores untouched.
+
 `RecentScoredItems(cutoff)` supplies the rescore workflow with deterministic, newest-first
 stored `feeds.Item` values. It uses `COALESCE(published_at, created_at)`, requires an existing
 LLM score, and includes legacy scored rows whose profile provenance is NULL.
 `ReplaceItemScores` performs the short database write only after model calls finish. It updates
-successful score/reason/model/profile fields in one transaction while leaving user ratings,
-notes, status, bookmarks, item metadata, tags and digest membership untouched.
+successful score/reason/model/profile/feedback-provenance fields in one transaction while
+leaving user ratings, notes, status, bookmarks, item metadata, tags and digest membership
+untouched.
 
 ## Content tags and classification state
 
@@ -684,6 +698,10 @@ table stands in.
 Schema version 4 adds the profile tables and the three nullable provenance columns on `items`.
 On SQLite that is an in-place upgrade from version 3, run in one transaction; a Postgres database
 was never version 3, so its upgrade for that version is a refusal naming the number it expects.
+
+Schema version 5 adds the three nullable `llm_feedback_*` provenance columns on `items`. SQLite
+upgrades a version 4 database in place in one transaction; Postgres, which started at version 4,
+adds the same columns and updates its `schema_version` row. Both engines carry the same number.
 
 The freshness check asks after a table the application owns rather than after the version
 record, so a Postgres database holding these tables but no version row is refused instead of
