@@ -7,9 +7,34 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
+  # A tag can point at any commit, and CI runs on pushes and pull requests
+  # rather than on tags. Refuse to publish unless CI already passed for this
+  # exact commit on a push, so a red or untested commit cannot be released.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a successful CI run for this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api \
+            "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success&per_page=1" \
+            --jq '.total_count // 0')
+          if [ "${runs:-0}" -lt 1 ]; then
+            echo "::error::No successful CI run for $SHA; refusing to release."
+            exit 1
+          fi
+          echo "Found $runs successful CI run(s) for $SHA."
+
   release:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
