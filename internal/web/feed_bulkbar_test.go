@@ -25,71 +25,55 @@ func TestFeedBulkJavaScript(t *testing.T) {
 	}
 }
 
-func TestFeedBulkBar(t *testing.T) {
+func TestFeedSelectMode(t *testing.T) {
 	w := newTestWeb(t)
 	page := get(t, w, "/feed")
 
-	if !strings.Contains(page, `class="row__check"`) {
-		t.Errorf("feed page missing row__check; body=%s", page)
-	}
-	if !strings.Contains(page, `data-bulk-check`) {
-		t.Errorf("feed page missing data-bulk-check; body=%s", page)
-	}
-	wantAttrs(t, "select-all", tagWith(t, page, "aria-label", "Select all visible rows"), map[string]string{
-		"type": "checkbox", "data-bulk-select-all": present,
+	wantAttrs(t, "select button", tagWith(t, page, "class", "nav-btn selbtn"), map[string]string{
+		"type": "button", "data-bulk-toggle": present, "aria-pressed": "false",
 	})
-	if !strings.Contains(page, `data-bulk-selectbar`) {
-		t.Errorf("feed page missing data-bulk-selectbar; body=%s", page)
-	}
-	wantAttrs(t, "bulk bar", tagWith(t, page, "aria-label", "Bulk actions"), map[string]string{
-		"role": "toolbar", "data-bulk-bar": present, "hidden": present,
+	wantAttrs(t, "dock", tagWith(t, page, "aria-label", "Bulk actions"), map[string]string{
+		"role": "toolbar", "data-bulk-dock": present, "hidden": present,
+	})
+	wantAttrs(t, "pane", tagWith(t, page, "id", "pane"), map[string]string{"data-matching": "1"})
+	wantAttrs(t, "dock status", tagWith(t, page, "class", "dock__msg"), map[string]string{
+		"role": "status", "data-bulk-status": present,
 	})
 	for _, action := range []string{"bookmark", "seen", "hide", "unhide"} {
-		tag := tagWith(t, page, "data-bulk-action", action)
-		if tag == nil {
-			t.Errorf("no bulk button for %q", action)
-			continue
-		}
-		wantAttrs(t, action, tag, map[string]string{
-			"data-bulk-action": action,
+		wantAttrs(t, action, tagWith(t, page, "data-bulk-action", action), map[string]string{
+			"type": "button", "disabled": present,
 		})
 	}
-	if !strings.Contains(page, `data-bulk-status`) {
-		t.Errorf("feed page missing data-bulk-status; body=%s", page)
-	}
-	wantAttrs(t, "bulk status", tagWith(t, page, "role", "status"), map[string]string{
-		"data-bulk-status": present, "aria-live": "polite",
+	wantAttrs(t, "confirm view", tagWith(t, page, "aria-label", "Confirm action"), map[string]string{
+		"role": "group", "data-bulk-ask": present, "inert": present,
 	})
-	if !strings.Contains(page, `data-bulk-count`) {
-		t.Errorf("feed page missing data-bulk-count; body=%s", page)
+	for _, hook := range []string{"data-bulk-cancel", "data-bulk-apply", "data-bulk-controls", "data-bulk-q-minimal",
+		"data-bulk-beyond", "data-bulk-loses", ">cancel<", ">Cancel<", ">apply<", ">Apply<"} {
+		if !strings.Contains(page, hook) {
+			t.Errorf("feed page missing %s", hook)
+		}
 	}
-}
-
-func TestFeedBulkBarHiddenWhenEmpty(t *testing.T) {
-	w := newTestWeb(t)
-	page := get(t, w, "/feed")
-	if !strings.Contains(page, `data-bulk-bar`) {
-		t.Fatalf("no bulk bar; body=%s", page)
+	for _, hook := range []string{"data-bulk-page", "data-bulk-all", "data-bulk-done", `id="statTotal"`} {
+		if !strings.Contains(page, hook) {
+			t.Errorf("feed page missing %s", hook)
+		}
 	}
-	barTag := tagWith(t, page, "aria-label", "Bulk actions")
-	if _, ok := barTag["hidden"]; !ok {
-		t.Errorf("bulk bar should be hidden initially; attrs=%v", barTag)
+	// Both looks' wording is in the markup; the stylesheet shows one.
+	for _, word := range []string{">select<", ">Select<", ">selecting<", ">Selecting<", ">done<", ">Done<"} {
+		if !strings.Contains(page, word) {
+			t.Errorf("feed page missing wording %q", word)
+		}
 	}
 }
 
 func TestFeedRowCarriesBulkTick(t *testing.T) {
 	w := newTestWeb(t)
 	page := get(t, w, "/feed")
-	if !strings.Contains(page, `data-bulk-check`) {
-		t.Fatalf("no bulk tick; body=%s", page)
-	}
 	if n := strings.Count(page, `data-bulk-check`); n != 1 {
 		t.Errorf("%d bulk ticks, want 1 (one seeded item)", n)
 	}
-	if !strings.Contains(page, `data-id="a"`) {
-		t.Errorf("row missing data-id; body=%s", page)
-	}
-	if !strings.Contains(page, `aria-label="Select A"`) {
-		t.Errorf("row checkbox missing aria-label; body=%s", page)
-	}
+	wantAttrs(t, "row tick", tagWith(t, page, "aria-label", "Select A"), map[string]string{
+		"type": "checkbox", "class": "row__check", "data-bulk-check": present,
+		"autocomplete": "off", "value": "a", "aria-describedby": "pick-desc-a",
+	})
 }

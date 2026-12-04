@@ -5,6 +5,8 @@
 // each one carries data-filter naming what its change should do. Delegated on
 // document so it keeps working on a re-rendered pane.
 var rangeSubmit; // the score band's coalescing timer, see the bottom of this handler
+// Said ahead of every filter submit: the page on screen is about to be replaced.
+function announceRefilter(){ document.dispatchEvent(new CustomEvent('feed:refilter')); }
 document.addEventListener('change', function(e){
   var el = e.target.closest && e.target.closest('[data-filter]');
   if (!el) return;
@@ -42,6 +44,7 @@ document.addEventListener('change', function(e){
   // gesture: every arrow keypress fires change, and so does every drag that
   // ends on a different notch. Coalesce those into one navigation. Everything
   // else submits on the spot, the way the bar has always worked.
+  announceRefilter();
   if (el.type === 'range'){
     clearTimeout(rangeSubmit);
     var form = el.form;
@@ -177,6 +180,12 @@ window.scoreRange = (function(){
   return { paint: paint };
 })();
 
+// How many items a cut-off render holds: the server's cap, less the rows that
+// have since left the view.
+function loadedLimit(pane){
+  return parseInt(pane.dataset.limit, 10) - (parseInt(pane.dataset.left, 10) || 0);
+}
+
 // Mockup-era client-side pagination, kept only so this page is interactive to
 // evaluate. Replaced by real server-side after/before/limit paging + htmx once
 // backend work starts — see .claude/frontend-goals.md. Global (not in an IIFE)
@@ -228,9 +237,9 @@ var feedPager = (function(){
 
     // The server caps the render at listLimit, so say when there are matches
     // below the fold that no amount of paging will reach.
-    var limit = parseInt(pane.dataset.limit, 10);
-    var avail = parseInt(pane.dataset.available, 10);
-    var cap = rows.length >= limit && avail > rows.length ? ' · first ' + limit + ' of ' + avail : '';
+    var limit = loadedLimit(pane);
+    var matching = parseInt(pane.dataset.matching, 10);
+    var cap = rows.length >= limit && matching > rows.length ? ' · first ' + limit + ' of ' + matching : '';
     var next = SIZES[(SIZES.indexOf(size) + 1) % SIZES.length];
     // The range names the page you are on, which is the size only on page one
     // and only while the page is full: at 50 of 46 items it reads 1-46. So the
@@ -289,7 +298,7 @@ var feedPager = (function(){
   return { render: render, goTo: goTo, reset: reset };
 })();
 
-(function(){
+var feedSearch = (function(){
   // The search control. Every filter in the bar is a store query now, this one
   // included — what's left here is the preview it shows while you type, over
   // the rows already on the page, so narrowing feels instant and Enter goes and
@@ -360,10 +369,10 @@ var feedPager = (function(){
     el.hidden = shown !== 0 || total === 0;
     if (el.hidden) return;
     var pane = document.getElementById('pane');
-    var limit = parseInt(pane.dataset.limit, 10);
-    var avail = parseInt(pane.dataset.available, 10);
-    if (search && total >= limit && avail > total){
-      el.textContent = 'no match in the ' + total + ' items loaded · ↵ searches all ' + avail;
+    var limit = loadedLimit(pane);
+    var matching = parseInt(pane.dataset.matching, 10);
+    if (search && total >= limit && matching > total){
+      el.textContent = 'no match in the ' + total + ' items loaded · ↵ searches all ' + matching;
     } else {
       el.textContent = search ? 'nothing matches that search' : 'nothing matches those filters';
     }
@@ -460,7 +469,7 @@ var feedPager = (function(){
   function clearSearch(){
     if (!searchInput) return;
     searchInput.value = '';
-    if (searchInput.dataset.searchSubmitted){ searchInput.form.submit(); return; }
+    if (searchInput.dataset.searchSubmitted){ announceRefilter(); searchInput.form.submit(); return; }
     apply();
     closeSuggestions();
     feedPager.reset();
@@ -500,6 +509,7 @@ var feedPager = (function(){
         // anyway — but with the highlighted suggestion left out of the field.
         e.preventDefault();
         if (opts[activeOpt]) searchInput.value = opts[activeOpt].dataset.searchOpt;
+        announceRefilter();
         searchInput.form.submit();
         return;
       }
@@ -527,6 +537,7 @@ var feedPager = (function(){
     var opt = e.target.closest('.search__opt');
     if (!opt || !searchInput) return;
     searchInput.value = opt.dataset.searchOpt;
+    announceRefilter();
     searchInput.form.submit();
   });
 
@@ -556,6 +567,8 @@ var feedPager = (function(){
     apply();
     feedPager.render();
   });
+
+  return { apply: apply };
 })();
 
 (function(){
@@ -611,6 +624,14 @@ var feedPager = (function(){
     if (input) input.value = input.defaultValue;
   });
 })();
+
+// The feed as the server renders it for the current address, for the callers
+// that put parts of a fresh render into the live page.
+function fetchFeed(){
+  return fetch(window.location.href, { credentials: 'same-origin' })
+    .then(function(res){ return res.ok ? res.text() : Promise.reject(); })
+    .then(function(text){ return new DOMParser().parseFromString(text, 'text/html'); });
+}
 
 (function(){
   // After a seen/hide mutation re-renders a row, if its new status falls outside
@@ -680,10 +701,8 @@ var feedPager = (function(){
   // view its members are still in it. Ask the server to regroup the page and
   // put back the groups that now hold those members.
   function regroup(parent, before, ids){
-    fetch(window.location.href, { credentials: 'same-origin' })
-      .then(function(res){ return res.ok ? res.text() : Promise.reject(); })
-      .then(function(text){
-        var doc = new DOMParser().parseFromString(text, 'text/html');
+    fetchFeed()
+      .then(function(doc){
         var seen = [];
         ids.forEach(function(id){
           var sel = '.pane__body .row[data-id="' + id + '"]';
@@ -700,13 +719,24 @@ var feedPager = (function(){
       })
       .catch(function(){});
   }
+  // The row no longer matches the filters, so the pane's counts drop by it. A
+  // group's members still match and stay counted.
+  function uncount(row){
+    var pane = document.getElementById('pane');
+    pane.dataset.matching = String(Math.max(0, (parseInt(pane.dataset.matching, 10) || 0) - 1));
+    pane.dataset.left = String((parseInt(pane.dataset.left, 10) || 0) + 1);
+    document.dispatchEvent(new CustomEvent('feed:rowleft', {detail: {id: row.dataset.id}}));
+  }
   function remove(row){
+    // An htmx swap or a list reload may have replaced the row while it waited.
+    if (!row.parentNode) return;
     var group = row.closest('.story-group');
     var ids = group ? Array.prototype.map.call(
       group.querySelectorAll('.story-group__list li[data-id]'),
       function(li){ return li.getAttribute('data-id'); }) : [];
     var parent = group && group.parentNode, next = group && group.nextSibling;
     (group || row).remove();
+    uncount(row);
     refresh();
     if (ids.length) regroup(parent, next, ids);
   }

@@ -155,6 +155,8 @@
      clear everything. Purely local stacking (a badge over its own card) keeps
      its own small literal — those aren't part of this ladder. */
   --z-panel:10;
+  /* The feed's select dock: over the list and its menus, under the bar. */
+  --z-dock:30;
   /* The side menu runs the full height and lies OVER the bar, as the same glass
      the bar is made of — what is under the menu shows through it, the topbar
      included. Hot zone at the floor of the three: the menu wins the pointer
@@ -1050,7 +1052,8 @@ a.cmd__arg:focus-visible{outline:1px solid var(--accent);outline-offset:3px;bord
   padding:10px 14px;border-bottom:1px solid var(--line);
   font-size:1.3rem;color:var(--text-dim);
 }
-.pane__nav > .nav-btn{justify-self:start;}
+.pane__nav .nav-left{display:flex;gap:8px;justify-self:start;}
+.pane__nav .nav-btn{white-space:nowrap;}
 .pane__nav .nav-right{display:flex;gap:8px;justify-self:end;}
 .nav-btn{
   background:var(--fill);border:1px solid transparent;color:var(--text-dim);
@@ -1114,19 +1117,6 @@ a.cmd__arg:focus-visible{outline:1px solid var(--accent);outline-offset:3px;bord
 
 .pane__body{padding:18px 18px 6px;font-size:1.4rem;line-height:1.55;}
 
-/* Bulk selection: checkbox per row plus the select-all and bulk bar above the list. */
-.feed-selectbar{display:flex;align-items:center;gap:12px;padding:8px 4px 10px;font-size:1.25rem;color:var(--text-dim);}
-.feed-selectbar[hidden]{display:none;}
-.feed-selectbar__label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;}
-.feed-selectbar__label input{width:14px;height:14px;}
-.feed-selectbar__meta{opacity:.7;}
-.feed-bulk{position:sticky;top:calc(var(--topbar-h) + 8px);z-index:12;display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--card);border:1px solid var(--hairline);border-radius:10px;padding:8px 12px;margin-bottom:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);}
-.feed-bulk[hidden]{display:none;}
-.feed-bulk__count{margin-right:4px;font-weight:500;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap;}
-.feed-bulk__status{margin-left:auto;color:var(--warn);font-size:1.2rem;}
-.feed-bulk .clk-btn{font-size:1.2rem;padding:6px 10px;}
-
-
 /* --- Zero-state ---------------------------------------------------------- */
 /* An empty pane is where a first-time reader lands, so it carries the next
    action rather than an apology. Stays in the terminal's voice: the mascot, the
@@ -1177,14 +1167,10 @@ button.feed-empty__alt{
 .row{
   position:relative;
   background:var(--card);border:1px solid transparent;border-radius:14px;
-  padding:14px 16px 14px 36px;margin-bottom:14px;
+  padding:14px 16px;margin-bottom:14px;
   box-shadow:var(--card-shadow);
-  transition:transform .12s, box-shadow .12s, opacity .12s;
-  display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:10px;
+  transition:transform .12s, box-shadow .12s, opacity .12s, padding .18s, background-color .15s;
 }
-.row__check{grid-column:1;grid-row:1 / span 4;align-self:start;margin-top:2px;width:16px;height:16px;cursor:pointer;}
-.row > .row__actions,.row > .line1,.row > .gauge,.row > .toggles{grid-column:2;}
-.row > .bookmark{grid-column:2;}
 .row:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.06), 0 8px 22px rgba(0,0,0,.42);}
 @media (prefers-reduced-motion: reduce){
   .row{transition:none;}
@@ -1254,6 +1240,149 @@ button.feed-empty__alt{
 .row.is-hidden{opacity:.45;border-style:dashed;border-color:var(--hairline);}
 .row.is-hidden:hover{opacity:.9;}
 .row.is-hidden .title a{color:var(--text-dim);font-weight:400;text-decoration:line-through;text-decoration-color:var(--text-dim);}
+
+/* --- Select mode ---------------------------------------------------------
+   At rest a row shows no selection control. In select mode its checkbox lies
+   transparent over the whole card, so a press anywhere ticks it, and the card
+   says what the box holds: a rail down its left edge and a wash once ticked.
+   The rest of the row is inert (static/js/bulk.js) and its controls fade. */
+.say-m,.selbtn[aria-pressed="false"] .selbtn__on,.selbtn[aria-pressed="true"] .selbtn__off{display:none;}
+.selbtn[aria-pressed="true"],.dock .nav-btn[aria-pressed="true"]{color:var(--accent);background:var(--tint);box-shadow:inset 0 0 0 1px var(--accent-ring);}
+.row__check{display:none;}
+.pane.is-picking .row{padding-left:40px;user-select:none;}
+.pane.is-picking .row .row__check{
+  display:block;appearance:none;-webkit-appearance:none;
+  position:absolute;inset:0;grid-area:auto;width:100%;height:100%;
+  margin:0;padding:0;border:0;background:transparent;cursor:pointer;z-index:2;
+}
+.pane.is-picking .row .row__check:focus-visible{outline:none;}
+.pane.is-picking .row .row__actions,.pane.is-picking .row .bookmark{opacity:.14;}
+.pane.is-picking .row::after{
+  content:"";position:absolute;left:10px;top:14px;bottom:14px;width:3px;border-radius:3px;
+  background:var(--hairline-strong);transition:width .15s,background-color .15s;
+}
+.pane.is-picking .row:hover{
+  background:linear-gradient(var(--fill),var(--fill)),var(--card);
+  box-shadow:inset 0 0 0 1px var(--hairline-strong),var(--card-shadow);
+}
+.pane.is-picking .row:hover::after{width:5px;background:var(--accent-dim);}
+.pane.is-picking .row:has(> .row__check:checked){
+  background:linear-gradient(90deg,var(--tint-hover),var(--tint) 40%,transparent),var(--card);
+  box-shadow:inset 0 0 0 1px var(--accent-ring),var(--card-shadow);
+}
+.pane.is-picking .row:has(> .row__check:checked)::after{width:4px;background:var(--accent);}
+.pane.is-picking .row:has(> .row__check:focus-visible){outline:1px solid var(--accent);outline-offset:2px;}
+.pane.is-picking .story-group__more{padding-left:76px;}
+.pane.is-picking .story-group:has(> .row > .row__check:checked) > .story-group__more{
+  position:relative;
+  background:linear-gradient(90deg,var(--tint-hover),var(--tint) 40%,transparent),var(--card);
+}
+.pane.is-picking .story-group:has(> .row > .row__check:checked) > .story-group__more::after{
+  content:"";position:absolute;left:10px;top:0;bottom:10px;width:4px;border-radius:3px;background:var(--accent);
+}
+
+/* The dock: what is ticked and what to do with it, floating over the list.
+   While it is up the page grows at the foot, so the last row and the bottom
+   pager can be scrolled clear of it, and the toasts stack above it. */
+.dock{
+  position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:var(--z-dock);
+  display:flex;flex-direction:column;width:max-content;max-width:calc(100vw - 16px);
+  border-radius:12px;white-space:nowrap;
+  background:var(--overlay);border:1px solid var(--hairline-strong);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  box-shadow:0 14px 34px rgba(0,0,0,.55);
+  font-size:1.3rem;color:var(--text-dim);
+}
+.dock[hidden]{display:none;}
+.dock__row{
+  display:flex;align-items:center;gap:4px;padding:8px 10px;overflow-x:auto;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+}
+.dock__row > *{flex:none;}
+.dock button{height:28px;}
+.dock__n{min-width:11rem;padding:0 6px;font-size:1.2rem;color:var(--accent);font-variant-numeric:tabular-nums;}
+.dock .nav-btn{padding:5px 12px;color:var(--text);}
+.dock .act{padding:6px 10px;font-size:1.1rem;color:var(--text);}
+.dock .act:hover:not(:disabled){color:var(--accent);}
+.dock .act-hide:hover:not(:disabled){color:var(--warn);}
+.dock .act:disabled{opacity:.32;cursor:not-allowed;border-color:transparent;}
+.dock__sep{width:1px;height:16px;margin:0 6px;background:var(--hairline-strong);}
+/* The message takes a line of its own over the controls, so it is never
+   scrolled out of view. It wraps within the row's width and never widens the
+   dock, which would slide the buttons from under the pointer. */
+.dock__msg{width:0;min-width:100%;white-space:normal;text-align:center;font-size:1.2rem;color:var(--warn);}
+.dock__msg:not(:empty){padding:8px 12px 0;}
+.dock__msg--quiet{position:absolute;width:1px;min-width:0;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.dock__msg--quiet:not(:empty){padding:0;}
+/* The controls and the question share one grid cell, so turning the dock over
+   never moves or resizes it: the face turned away keeps its box, and the
+   question takes the width the controls give it. Apply sits at the far end,
+   clear of the four actions. */
+.dock__faces{display:grid;grid-template-columns:minmax(0,1fr);}
+.dock__faces > *{grid-area:1/1;}
+.dock__ask{
+  display:flex;align-items:center;gap:12px;box-sizing:border-box;width:0;min-width:100%;
+  padding:4px 10px;white-space:normal;visibility:hidden;
+}
+.dock.is-asking .dock__row{visibility:hidden;}
+.dock.is-asking .dock__ask{visibility:visible;animation:dock-flip .17s var(--ease);}
+.dock.is-back .dock__row{animation:dock-flip .17s var(--ease);}
+@keyframes dock-flip{from{opacity:0;transform:perspective(500px) rotateX(-75deg);}}
+.dock__q{display:flex;flex:1;flex-direction:column;min-width:0;padding:0 6px;line-height:1.2;}
+.dock__what{font-size:1.3rem;color:var(--title);font-variant-numeric:tabular-nums;}
+.dock__why{font-size:1.1rem;color:var(--caution);}
+.dock__why > :not([hidden]) ~ :not([hidden])::before{content:" \00b7  ";}
+.dock__answers{display:grid;flex:none;grid-auto-flow:column;grid-auto-columns:minmax(75px,1fr);gap:8px;}
+.dock .dock__answer{
+  padding:0 12px;border:1px solid color-mix(in srgb,var(--answer) 32%,transparent);
+  border-radius:var(--r-full);background:color-mix(in srgb,var(--answer) 12%,transparent);
+  color:var(--answer);font-family:inherit;font-size:1.2rem;cursor:pointer;
+}
+.dock .dock__answer:hover:not(:disabled){background:color-mix(in srgb,var(--answer) 22%,transparent);}
+.dock .dock__answer:focus-visible{outline:1px solid var(--answer);outline-offset:2px;}
+.dock .dock__answer:disabled{opacity:.32;cursor:default;}
+.dock__answer--apply{--answer:var(--success);}
+.dock__answer--cancel{--answer:var(--warn);}
+.content:has(.pane.is-picking){padding-bottom:120px;}
+:root:has(.pane.is-picking){scroll-padding-bottom:96px;}
+:root:has(.pane.is-picking) .toasts{bottom:88px;}
+/* On a phone the dock is two rows with nothing to scroll: the selection, with
+   Done at the right end, over the four actions in equal columns. The second
+   separator is the line between them. The count takes the slack, wrapping if it
+   must. The question stands beside its answers, apply over cancel, so apply is
+   level with the selection row and never over an action. */
+@media (max-width: 720px){
+  .dock{left:8px;right:8px;bottom:12px;width:auto;transform:none;}
+  .dock__row{flex-wrap:wrap;gap:6px 4px;overflow:visible;}
+  .dock__n{flex:1 1 0;min-width:0;padding:0 4px;white-space:normal;line-height:1.25;}
+  .dock .dock__row button{height:36px;}
+  .dock .nav-btn{padding:5px 8px;}
+  .dock .dock__sep{display:none;}
+  .dock .act ~ .dock__sep{display:block;order:1;flex:0 0 100%;height:1px;margin:0;}
+  .dock .dock__row .act{
+    order:2;flex:1 1 0;min-width:0;height:44px;
+    flex-direction:column;justify-content:center;gap:2px;padding:2px;
+    white-space:normal;line-height:1.15;text-align:center;
+  }
+  .dock__ask{gap:8px;padding:8px 10px;}
+  .dock__what{font-size:1.4rem;}
+  .dock__why{margin-top:4px;line-height:1.3;}
+  .dock__answers{display:flex;flex-direction:column-reverse;gap:5px;width:124px;}
+  .dock .dock__answer{height:44px;}
+  .content:has(.pane.is-picking){padding-bottom:168px;}
+  :root:has(.pane.is-picking){scroll-padding-bottom:140px;}
+  :root:has(.pane.is-picking) .toasts{bottom:168px;}
+}
+@media (prefers-reduced-motion: reduce){
+  .pane.is-picking .row::after{transition:none;}
+  .dock.is-asking .dock__ask,.dock.is-back .dock__row{animation:none;}
+}
+/* Forced colours drop the wash, the inset ring and the rail's fill, so a ticked
+   row is outlined, and doubled while it also holds focus. */
+@media (forced-colors: active){
+  .pane.is-picking .row:has(> .row__check:checked){outline:2px solid Highlight;outline-offset:-2px;}
+  .pane.is-picking .row:has(> .row__check:checked:focus-visible){outline:4px double Highlight;outline-offset:1px;}
+}
 
 /* Leave animation: when a seen/hide mutation moves a row to a status the active
    View filter doesn't show, it animates out (after a brief hold in JS) instead
@@ -1463,6 +1592,10 @@ button.feed-empty__alt{
   .seg > .filter + .filter::before{content:none;}
   .seg .popmenu__btn{background:var(--fill);}
   .pane__nav{flex-wrap:wrap;gap:8px;}
+  /* Both button groups keep their line and the count takes the one below. */
+  .pane__nav{grid-template-columns:auto auto;justify-content:space-between;}
+  .pane__nav .nav-right{grid-column:2;grid-row:1;}
+  .pane__nav .pageinfo{grid-column:1 / -1;grid-row:2;justify-self:center;}
   .feed-empty{padding:32px 4px 38px;gap:12px;}
   .feed-empty__acts{flex-direction:column;gap:8px;}
 }
@@ -4383,6 +4516,30 @@ a.ov-name:focus-visible{outline:1px solid var(--accent);outline-offset:2px;borde
 :root[data-theme="minimal"] .nav-btn{background:none;padding:5px 12px;border-radius:var(--r-full);}
 :root[data-theme="minimal"] .nav-btn:hover:not(:disabled){opacity:1;}
 :root[data-theme="minimal"] .pagenav{padding:22px 0 2px;}
+:root[data-theme="minimal"] .say-d{display:none;}
+:root[data-theme="minimal"] .say-m{display:inline;}
+:root[data-theme="minimal"] .selbtn[aria-pressed="true"]:not(:disabled){opacity:1;background:var(--tint);}
+:root[data-theme="minimal"] .dock{border-radius:var(--r-full);}
+:root[data-theme="minimal"] .dock:has(.dock__msg:not(:empty,.dock__msg--quiet)){border-radius:22px;}
+:root[data-theme="minimal"] .dock__row{padding:8px 14px;}
+:root[data-theme="minimal"] .dock__ask{padding:4px 14px;}
+:root[data-theme="minimal"] .dock .dock__answer{background:none;border-color:color-mix(in srgb,var(--answer) 45%,transparent);}
+:root[data-theme="minimal"] .dock .dock__answer:hover:not(:disabled){background:color-mix(in srgb,var(--answer) 12%,transparent);}
+:root[data-theme="minimal"] .dock .nav-btn:not(:disabled){opacity:1;}
+:root[data-theme="minimal"] .dock .nav-btn[aria-pressed="true"]{background:var(--tint);}
+@media (max-width: 720px){
+  :root[data-theme="minimal"] .dock{border-radius:24px;}
+  :root[data-theme="minimal"] .dock__row{padding:8px 10px;}
+  :root[data-theme="minimal"] .dock__ask{padding:8px 10px;}
+  :root[data-theme="minimal"] .dock .act{border-radius:16px;}
+}
+/* The narrowest phones tighten the selection row so the count keeps its words
+   whole. */
+@media (max-width: 360px){
+  .dock .dock__row,.dock .dock__ask{padding-left:6px;padding-right:6px;}
+  .dock__answers{width:106px;}
+  .dock .dock__row .nav-btn{padding:5px;font-size:1.2rem;}
+}
 
 /* The stats tiles become the page's opening line. Same three numbers, read as
    a sentence instead of as a dashboard — which is the only thing a summary of
@@ -4415,20 +4572,19 @@ a.ov-name:focus-visible{outline:1px solid var(--accent);outline-offset:2px;borde
    row's own grid. That is what lets the score leave the line under the title
    and take a column of its own without the template being rebuilt around it. */
 :root[data-theme="minimal"] .row{
-  display:grid;grid-template-columns:20px auto minmax(0,1fr) 52px;column-gap:10px;
+  display:grid;grid-template-columns:auto minmax(0,1fr) 52px;column-gap:10px;
   padding:22px 0;margin:0;
   background:none;border:0;border-radius:0;box-shadow:none;
   border-top:1px solid var(--hairline);
-  transition:opacity .12s;
+  transition:opacity .12s, padding .18s, background-color .15s;
 }
-:root[data-theme="minimal"] .row__check{grid-column:1;grid-row:1 / span 3;align-self:start;margin-top:3px;width:16px;height:16px;cursor:pointer;}
 :root[data-theme="minimal"] .story-group{margin-bottom:0;}
 :root[data-theme="minimal"] .pane__body > .row:first-child{border-top:0;padding-top:8px;}
 :root[data-theme="minimal"] .row:hover{transform:none;box-shadow:none;}
 :root[data-theme="minimal"] .line1,
 :root[data-theme="minimal"] .gauge{display:contents;}
 :root[data-theme="minimal"] .row .line1{padding-right:0;}
-:root[data-theme="minimal"] .row .title{grid-column:2 / 4;grid-row:1;min-width:0;}
+:root[data-theme="minimal"] .row .title{grid-column:1 / 3;grid-row:1;min-width:0;}
 :root[data-theme="minimal"] .row .title a{
   font-size:var(--fs-title);line-height:1.32;text-wrap:balance;
   transition:color .18s var(--ease);
@@ -4436,25 +4592,25 @@ a.ov-name:focus-visible{outline:1px solid var(--accent);outline-offset:2px;borde
 :root[data-theme="minimal"] .row .title a:hover{color:var(--accent);text-decoration:none;}
 /* Row two carries everything that is about the item rather than in it: when,
    where from, and the triage pair pushed to the far end of the measure. */
-:root[data-theme="minimal"] .row .time{grid-column:2;grid-row:2;margin-top:9px;}
+:root[data-theme="minimal"] .row .time{grid-column:1;grid-row:2;margin-top:9px;}
 :root[data-theme="minimal"] .gauge__meta{
-  grid-column:3;grid-row:2;margin-top:9px;align-self:center;
+  grid-column:2;grid-row:2;margin-top:9px;align-self:center;
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   padding-right:140px;
 }
 :root[data-theme="minimal"] .row__actions{
-  position:static;grid-column:3;grid-row:2;
+  position:static;grid-column:2;grid-row:2;
   justify-self:end;align-self:center;margin-top:9px;
 }
 :root[data-theme="minimal"] .note-edit-btn{margin-right:7px;}
-:root[data-theme="minimal"] .toggles{grid-column:2 / 4;grid-row:3;margin-top:10px;}
+:root[data-theme="minimal"] .toggles{grid-column:1 / 3;grid-row:3;margin-top:10px;}
 
 /* The score keeps every part of how it works — the same --score fill, the same
    ramp colour, the same hover tip and the same focus ring. It only stops being
    a 200px bar under the title and becomes a numeral over a short rule in its
    own column, which is the whole of what "sleeker" asks for here. */
 :root[data-theme="minimal"] .gauge-bar{
-  grid-column:4;grid-row:1 / 3;align-self:start;justify-self:end;
+  grid-column:3;grid-row:1 / 3;align-self:start;justify-self:end;
   width:22px;height:2px;margin:31px 0 0 26px;
   border-radius:1px;background:var(--hairline-strong);
 }
@@ -4475,13 +4631,25 @@ a.ov-name:focus-visible{outline:1px solid var(--accent);outline-offset:2px;borde
    same states, drawn as the flag the gesture actually means and parked under
    the score. */
 :root[data-theme="minimal"] .bookmark{
-  position:static;grid-column:4;grid-row:2;
+  position:static;grid-column:3;grid-row:2;
   justify-self:end;align-self:center;
   width:13px;height:17px;margin:9px 0 0 26px;
   border-radius:0;border-bottom-right-radius:0;
   clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%);
 }
 :root[data-theme="minimal"] .bookmark::before{display:none;}
+
+/* Select mode on a record: no card to ring, so the rail runs flush at the edge
+   and the ground alone lifts under the pointer or washes once ticked. */
+:root[data-theme="minimal"] .pane.is-picking .row{padding-left:16px;padding-right:10px;}
+:root[data-theme="minimal"] .pane.is-picking .row::after{left:0;top:18px;bottom:16px;}
+:root[data-theme="minimal"] .pane.is-picking .row:hover{background:var(--fill);box-shadow:none;}
+:root[data-theme="minimal"] .pane.is-picking .row:has(> .row__check:checked){
+  background:linear-gradient(90deg,var(--tint-hover),var(--tint) 45%,transparent);box-shadow:none;
+}
+:root[data-theme="minimal"] .pane.is-picking .story-group__more{padding-left:68px;}
+:root[data-theme="minimal"] .pane.is-picking .story-group:has(> .row > .row__check:checked) > .story-group__more::after{left:0;}
+@media (prefers-reduced-motion: reduce){ :root[data-theme="minimal"] .row{transition:none;} }
 
 /* --- windows --------------------------------------------------------------
    The dialogs' contents are already portable; only their title bars spoke

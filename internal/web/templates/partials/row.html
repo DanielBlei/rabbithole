@@ -1,6 +1,9 @@
 {{define "row"}}
 <div class="row{{if .Seen}} is-seen{{end}}{{if .Hidden}} is-hidden{{end}}" data-id="{{.ID}}"{{if .Demo}} data-demo="1"{{end}}{{if .Scored}} data-score="{{.Score}}"{{end}} data-source="{{.Source}}" data-tags="{{.TagsAttr}}">
-  <input type="checkbox" class="row__check" data-bulk-check value="{{.ID}}" aria-label="Select {{.Title}}">
+  <input type="checkbox" class="row__check" data-bulk-check autocomplete="off" value="{{.ID}}" aria-label="Select {{.Title}}" aria-describedby="pick-desc-{{.ID}}">
+  {{/* The tick's description. The rest of the row is inert in select mode, and
+       an inert element describes nothing, so the tick has a copy of its own. */}}
+  <span id="pick-desc-{{.ID}}" data-bulk-desc hidden>{{.Source}}, {{.Date}}{{if .Scored}}, score {{.Score}} out of 10{{end}}</span>
   <div class="row__actions">
     <button type="button" class="act act-seen{{if .Seen}} is-active{{end}}"
       hx-post="/items/{{.ID}}/seen" hx-target="closest .row" hx-swap="outerHTML"

@@ -188,6 +188,14 @@ document.body.addEventListener('htmx:configRequest', function(e){
     pending = false;
     if (document.getElementById('pane')) window.location.reload();
   }
+  // A reload would yank the page from under an open runner modal, whose log is
+  // being read, or drop the feed's selection. It waits until both are gone.
+  function flush(){
+    if (!pending) return;
+    if (document.getElementById('modal').firstElementChild) return;
+    if (document.querySelector('.pane.is-picking')) return;
+    refresh();
+  }
   function check(){
     var el = document.getElementById('ingWatch');
     if (!el) return;
@@ -198,17 +206,14 @@ document.body.addEventListener('htmx:configRequest', function(e){
     if (wasRunning !== running){
       document.body.dispatchEvent(new CustomEvent('sources-ingest-change'));
     }
-    // Don't yank the page out from under an open runner modal — the user is
-    // reading the log. Hold the refresh until they close it.
     if (wasRunning && !running){
-      if (document.getElementById('modal').firstElementChild) pending = true;
-      else refresh();
+      pending = true;
+      flush();
     }
     wasRunning = running;
   }
   document.body.addEventListener('htmx:afterSwap', check);
   document.body.addEventListener('htmx:oobAfterSwap', check);
-  document.addEventListener('modal:dismiss', function(){
-    if (pending) refresh();
-  });
+  document.addEventListener('modal:dismiss', flush);
+  document.addEventListener('feed:selectend', flush);
 })();

@@ -322,6 +322,8 @@ func (s *Web) Routes() http.Handler {
 	mux.HandleFunc("POST /items/{id}/brief", s.handleBriefStart)
 	mux.HandleFunc("POST /items/{id}/brief/refresh", s.handleBriefRefresh)
 	mux.HandleFunc("GET /items/{id}/brief/status", s.handleBriefStatus)
+	mux.HandleFunc("GET /items/matching", s.handleItemsMatching)
+	mux.HandleFunc("POST /items/bulk", s.handleItemsBulk)
 	mux.HandleFunc("POST /todos", s.handleAddTodo)
 	mux.Handle("GET /icons/{feedID}", httplog.QuietHandler(http.HandlerFunc(s.handleIcon)))
 	mux.Handle("GET /icons/library/{id}", httplog.QuietHandler(http.HandlerFunc(s.handleLibraryIcon)))
@@ -487,9 +489,12 @@ type pageData struct {
 	// above, so the bar and the zero-state can't say different things.
 	Args      []cmdArg
 	ListLimit int // listLimit, so the pager can say when the set below is truncated
-	Rows      []rowData
-	Groups    []feedGroup
-	Grouped   bool
+	// Matching is how many items the status-scoped filter matches, which can
+	// exceed the rows shown. Zero when no status chip is on.
+	Matching int
+	Rows     []rowData
+	Groups   []feedGroup
+	Grouped  bool
 	// GroupedParam is the explicit grouped=0|1 the request carried, so the
 	// filter form can send it back; empty when the setting decides.
 	GroupedParam string
@@ -581,8 +586,37 @@ type rowData struct {
 	Brief briefView
 }
 
-func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+// feedQuery is one parsed /feed query: the store filter the rows are drawn
+// with, and the page fields the filter bar reads back.
+type feedQuery struct {
+	// filter holds the status chips that are on in Statuses, with SortBy and
+	// Limit set. Empty Statuses means every chip is cleared, which matches
+	// nothing.
+	filter store.ListFilter
+	// pool is filter without its statuses or limit: the status-agnostic set
+	// the "available" stat counts.
+	pool store.ListFilter
+
+	published string // the window, with "custom" and the date fields reduced to custom
+	custom    bool   // the custom fold is open or a date is set
+	from, to  string
+	sort      string
+	search    string
+
+	scoreLo, scoreHi int
+	scoreOn          bool
+
+	pickedSources []string
+	pickedTags    []string
+
+	showUnread, showSeen, showHidden bool
+	onlyBookmark                     bool
+}
+
+// parseFeedQuery reads the /feed filter parameters. It is the one place the
+// window is resolved, so the page and the matching-ids route agree on what a
+// query selects.
+func parseFeedQuery(q url.Values) feedQuery {
 	published := q.Get("published")
 	from, to := q.Get("from"), q.Get("to")
 	sort := q.Get("sort")
@@ -620,7 +654,7 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 	// each toggle one status independently (rather than unread-always + "show
 	// also" extras). "view" is a hidden marker the filter form always submits,
 	// so an unchecked Unread box reads as "hide unread" instead of being
-	// indistinguishable from a bare GET / — which defaults to unread-only.
+	// indistinguishable from a bare GET /, which defaults to unread-only.
 	submitted := q.Get("view") == "1"
 	showUnread := q.Get("unread") == "1"
 	showSeen := q.Get("seen") == "1"
@@ -644,28 +678,76 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 		statuses = append(statuses, store.StatusSkipped)
 	}
 
+	filter := store.ListFilter{
+		Statuses:   statuses,
+		Sources:    pickedSources,
+		Tags:       pickedTags,
+		After:      after,
+		Before:     before,
+		Bookmarked: onlyBookmark,
+		Search:     search,
+		MinScore:   scoreBound(scoreLo, scoreOn),
+		MaxScore:   scoreBound(scoreHi, scoreOn),
+		SortBy:     sort,
+		Limit:      listLimit,
+	}
+	pool := filter
+	pool.Statuses = nil
+	pool.Limit = 0
+
+	return feedQuery{
+		filter:        filter,
+		pool:          pool,
+		published:     published,
+		custom:        custom,
+		from:          from,
+		to:            to,
+		sort:          sort,
+		search:        search,
+		scoreLo:       scoreLo,
+		scoreHi:       scoreHi,
+		scoreOn:       scoreOn,
+		pickedSources: pickedSources,
+		pickedTags:    pickedTags,
+		showUnread:    showUnread,
+		showSeen:      showSeen,
+		showHidden:    showHidden,
+		onlyBookmark:  onlyBookmark,
+	}
+}
+
+// matchingCount is how many items the status-scoped filter matches. A short
+// page is the whole match set, so its length is the answer; a full page needs
+// a count, since the list stopped at listLimit.
+func (s *Web) matchingCount(ctx context.Context, fq feedQuery, rows []store.ItemRow) (int, error) {
+	if len(fq.filter.Statuses) == 0 {
+		return 0, nil
+	}
+	if len(rows) < listLimit {
+		return len(rows), nil
+	}
+	return s.db.Count(ctx, fq.filter)
+}
+
+func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	fq := parseFeedQuery(q)
+
 	// Every status chip cleared → nothing to show; skip the query rather than
 	// pass an empty Statuses set, which List reads as "no status filter" (all).
 	var rows []store.ItemRow
-	if len(statuses) > 0 {
-		got, err := s.db.List(r.Context(), store.ListFilter{
-			Statuses:   statuses,
-			Sources:    pickedSources,
-			Tags:       pickedTags,
-			After:      after,
-			Before:     before,
-			Bookmarked: onlyBookmark,
-			Search:     search,
-			MinScore:   scoreBound(scoreLo, scoreOn),
-			MaxScore:   scoreBound(scoreHi, scoreOn),
-			SortBy:     sort,
-			Limit:      listLimit,
-		})
+	if len(fq.filter.Statuses) > 0 {
+		got, err := s.db.List(r.Context(), fq.filter)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		rows = got
+	}
+	matching, err := s.matchingCount(r.Context(), fq, rows)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	// The chips offer what the store holds, not what this render returned:
@@ -702,54 +784,41 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 		Active:     "feed",
 		Chrome:     chrome,
 		PromptUser: s.pagePromptUser(r.Context()),
-		Stats: s.stats(
-			r,
-			rows,
-			len(counts),
-			// Every narrowing filter belongs in the pool count: "available" is
-			// how many items the bar's selection matches, which is what the
-			// pager's "first 100 of N" is claiming.
-			store.ListFilter{
-				Sources:    pickedSources,
-				Tags:       pickedTags,
-				After:      after,
-				Before:     before,
-				Bookmarked: onlyBookmark,
-				Search:     search,
-				MinScore:   scoreBound(scoreLo, scoreOn),
-				MaxScore:   scoreBound(scoreHi, scoreOn),
-			},
-		),
-		Sources:            pickChips(sourceNames(counts), pickedSources),
-		SourcesPick:        worn(pickedSources, "All"),
-		FilterPublished:    published,
-		FilterPublishedTxt: publishedLabel(published, custom),
-		FilterCustom:       custom,
-		FilterFrom:         from,
-		FilterTo:           to,
-		FilterSort:         sort,
-		FilterShowUnread:   showUnread,
-		FilterShowSeen:     showSeen,
-		FilterShowHidden:   showHidden,
-		FilterShowBookmark: onlyBookmark,
-		FilterSearch:       search,
-		ScoreMin:           scoreLo,
-		ScoreMax:           scoreHi,
-		ScorePick:          wornScore(scoreLo, scoreHi, scoreOn),
-		Tags:               pickChips(tagOptions, pickedTags),
-		TagsPick:           worn(pickedTags, "All"),
+		// Every narrowing filter belongs in the pool count: "available" is
+		// how many items the bar's selection matches, which is what the
+		// pager's "first 100 of N" is claiming.
+		Stats:              s.stats(r, rows, len(counts), fq.pool),
+		Matching:           matching,
+		Sources:            pickChips(sourceNames(counts), fq.pickedSources),
+		SourcesPick:        worn(fq.pickedSources, "All"),
+		FilterPublished:    fq.published,
+		FilterPublishedTxt: publishedLabel(fq.published, fq.custom),
+		FilterCustom:       fq.custom,
+		FilterFrom:         fq.from,
+		FilterTo:           fq.to,
+		FilterSort:         fq.sort,
+		FilterShowUnread:   fq.showUnread,
+		FilterShowSeen:     fq.showSeen,
+		FilterShowHidden:   fq.showHidden,
+		FilterShowBookmark: fq.onlyBookmark,
+		FilterSearch:       fq.search,
+		ScoreMin:           fq.scoreLo,
+		ScoreMax:           fq.scoreHi,
+		ScorePick:          wornScore(fq.scoreLo, fq.scoreHi, fq.scoreOn),
+		Tags:               pickChips(tagOptions, fq.pickedTags),
+		TagsPick:           worn(fq.pickedTags, "All"),
 		ListLimit:          listLimit,
 		Rows:               items,
 		Groups:             groups,
 		Grouped:            grouped,
 		GroupedParam:       groupedParam(q.Get("grouped")),
 	}
-	data.ViewPick = wornView(showUnread, showSeen, showHidden, onlyBookmark)
+	data.ViewPick = wornView(fq.showUnread, fq.showSeen, fq.showHidden, fq.onlyBookmark)
 	// Sort always has exactly one value, so it wears it plainly, spelled the way
 	// its own chips spell it; latest is the default and so isn't a narrowing.
-	data.SortPick = pickState{Label: sortLabel(sort), On: sort != store.SortByLatest}
+	data.SortPick = pickState{Label: sortLabel(fq.sort), On: fq.sort != store.SortByLatest}
 	data.Narrowed = data.SourcesPick.On || data.TagsPick.On || data.ViewPick.On ||
-		published != "" || custom || search != "" || scoreOn || sort != store.SortByLatest
+		fq.published != "" || fq.custom || fq.search != "" || fq.scoreOn || fq.sort != store.SortByLatest
 	data.Args = data.args(q)
 	if len(items) == 0 {
 		data.Empty = s.emptyState(r.Context(), chrome.IngNever, data.cmd())
