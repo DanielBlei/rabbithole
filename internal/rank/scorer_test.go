@@ -77,12 +77,10 @@ func TestParseScores(t *testing.T) {
 			},
 		},
 		{
-			name:  "out-of-range index is dropped, valid index kept",
-			raw:   `{"scores":[{"index":99,"score":5,"reason":"x"},{"index":1,"score":7,"reason":"y"}]}`,
-			items: testItems(),
-			want: map[string]ItemScore{
-				"a": {ID: "a", Score: 7, Reason: "y"},
-			},
+			name:    "out-of-range index rejects the batch so it is retried individually",
+			raw:     `{"scores":[{"index":99,"score":5,"reason":"x"},{"index":1,"score":7,"reason":"y"}]}`,
+			items:   testItems(),
+			wantErr: []string{"99", "valid range 1..2"},
 		},
 		{
 			// gemma3:4b quotes the score more than any other schema violation.
@@ -210,7 +208,7 @@ func TestParseScores(t *testing.T) {
 			name:    "error names offending indices and valid range",
 			raw:     `{"scores":[{"index":99,"score":9,"reason":"x"}]}`,
 			items:   testItems(),
-			wantErr: []string{"[99]", "want 1-2"},
+			wantErr: []string{"99", "valid range 1..2"},
 		},
 		{
 			// qwen3:0.6b (and other weak models) sometimes hardcode index 0
