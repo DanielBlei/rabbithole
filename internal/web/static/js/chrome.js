@@ -194,5 +194,5 @@
     if (held) { if (!isDocked()) open(); }
     else if (!isDocked()) closeNow();
   }
-  window.navrail = { docked: isDocked, hold: hold };
+  window.navrail = { docked: isDocked, hold: hold, held: function(){ return held; } };
 })();

@@ -1,5 +1,7 @@
 {{define "pane"}}
-<section class="pane" id="pane" data-limit="{{.ListLimit}}" data-available="{{.Stats.Available}}">
+{{/* data-matching counts every item the filters match, which can exceed the
+     rows rendered below. */}}
+<section class="pane" id="pane" data-limit="{{.ListLimit}}" data-matching="{{.Matching}}">
   {{/* The bar reads the view back as the command it is: the prompt, then one
        argument per active filter, each a link to this same feed without it.
        It is the same line however the feed is narrowed — an unfiltered page
@@ -224,7 +226,13 @@
        button, so leaving it out is a no-op there. */}}
   {{if .Rows}}
   <div class="pane__nav">
-    <button class="nav-btn" id="btnFirst" title="Jump to first page">&laquo; first</button>
+    <div class="nav-left">
+      <button class="nav-btn" id="btnFirst" title="Jump to first page">&laquo; first</button>
+      {{/* Select mode, run by static/js/bulk.js. Every word that differs by look
+           is written twice and the stylesheet shows one, since the look can
+           change under a loaded page. */}}
+      <button type="button" class="nav-btn selbtn" data-bulk-toggle aria-pressed="false"><span class="selbtn__off"><span class="say-d">select</span><span class="say-m">Select</span></span><span class="selbtn__on"><span class="say-d">selecting</span><span class="say-m">Selecting</span></span></button>
+    </div>
     <span class="pageinfo" id="pageInfo">
       {{/* The count is the control: static/js/feed.js writes the numbers into
            it, and the range is a button that steps the page size. */}}
@@ -237,21 +245,6 @@
   </div>
   {{end}}
 
-  {{if .Rows}}
-  <div class="feed-selectbar" data-bulk-selectbar>
-    <label class="feed-selectbar__label"><input type="checkbox" data-bulk-select-all aria-label="Select all visible rows"> Select all</label>
-    <span class="feed-selectbar__meta" data-bulk-visible></span>
-  </div>
-  <div class="feed-bulk" data-bulk-bar hidden role="toolbar" aria-label="Bulk actions">
-    <span class="feed-bulk__count" data-bulk-count></span>
-    <button type="button" class="clk-btn" data-bulk-action="bookmark">Bookmark</button>
-    <button type="button" class="clk-btn" data-bulk-action="seen">Mark seen</button>
-    <button type="button" class="clk-btn" data-bulk-action="hide">Hide</button>
-    <button type="button" class="clk-btn" data-bulk-action="unhide">Unhide</button>
-    <span class="feed-bulk__status" data-bulk-status role="status" aria-live="polite"></span>
-  </div>
-  {{end}}
-
   <div class="pane__body">
     {{if .Grouped}}{{range .Groups}}{{template "storyGroup" .}}{{end}}{{else}}{{range .Rows}}{{template "row" .}}{{end}}{{end}}
     {{if not .Rows}}{{template "feedEmpty" .Empty}}{{end}}
@@ -260,6 +253,38 @@
          came back empty. Written and revealed by static/js/feed.js. */}}
     {{if .Rows}}<div class="pane__none" data-search-none hidden></div>{{end}}
   </div>
+
+  {{/* The select mode dock: a message line over two faces sharing one place, the
+       row of controls and the question an action asks before it applies. */}}
+  {{if .Rows}}
+  <div class="dock" data-bulk-dock role="toolbar" aria-label="Bulk actions" hidden>
+    <span class="dock__msg" role="status" data-bulk-status></span>
+    <div class="dock__faces">
+    <div class="dock__row" data-bulk-controls>
+      <span class="dock__n" aria-live="polite"><span data-bulk-none><span class="say-d">click items</span><span class="say-m">Click items</span></span><span data-bulk-count hidden></span></span>
+      <button type="button" class="nav-btn" data-bulk-page aria-pressed="false"><span class="say-d">page</span><span class="say-m">Page</span> (<span data-bulk-page-n></span>)</button>
+      <button type="button" class="nav-btn" data-bulk-all aria-pressed="false"><span class="say-d">all</span><span class="say-m">All</span> <span data-bulk-all-n>{{.Matching}}</span></button>
+      <span class="dock__sep" aria-hidden="true"></span>
+      <button type="button" class="act" data-bulk-action="bookmark" disabled><span class="act__icon">&#9873;</span>bookmark</button>
+      <button type="button" class="act act-seen" data-bulk-action="seen" disabled><span class="act__icon">&#10003;</span>seen</button>
+      <button type="button" class="act act-hide" data-bulk-action="hide" disabled><span class="act__icon">&#8856;</span>hide</button>
+      <button type="button" class="act" data-bulk-action="unhide" disabled><span class="act__icon">&#9675;</span>unhide</button>
+      <span class="dock__sep" aria-hidden="true"></span>
+      <button type="button" class="nav-btn" data-bulk-done title="Leave select mode"><span class="say-d">done</span><span class="say-m">Done</span></button>
+    </div>
+    <div class="dock__ask" data-bulk-ask role="group" aria-label="Confirm action" inert>
+      <span class="dock__q">
+        <span class="dock__what"><span class="say-d" data-bulk-q></span><span class="say-m" data-bulk-q-minimal></span></span>
+        <span class="dock__why"><span data-bulk-beyond hidden><span class="say-d">reaches beyond this page</span><span class="say-m">Reaches beyond this page</span></span><span data-bulk-loses hidden><span class="say-d">an unsaved note may be lost</span><span class="say-m">An unsaved note may be lost</span></span></span>
+      </span>
+      <span class="dock__answers">
+        <button type="button" class="dock__answer dock__answer--cancel" data-bulk-cancel><span class="say-d">cancel</span><span class="say-m">Cancel</span></button>
+        <button type="button" class="dock__answer dock__answer--apply" data-bulk-apply><span class="say-d">apply</span><span class="say-m">Apply</span></button>
+      </span>
+    </div>
+    </div>
+  </div>
+  {{end}}
 </section>
 
 {{/* Second pager, below the frame: the same client-side page state as the one
