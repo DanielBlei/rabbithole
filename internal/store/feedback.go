@@ -108,7 +108,9 @@ func (s *Store) queryFeedback(
 		user_score, user_note, published_at, created_at
 		FROM items
 		WHERE user_score = ?`
-	args := []any{score}
+	noDemo, demoArgs := demoExclusion("")
+	query += ` AND ` + noDemo
+	args := append([]any{score}, demoArgs...)
 	if len(excludedLinks) > 0 {
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(excludedLinks)), ",")
 		query += ` AND link NOT IN (` + placeholders + `)`

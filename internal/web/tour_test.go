@@ -5,12 +5,16 @@ package web
 
 import (
 	"bytes"
-	"html"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/andybalholm/cascadia"
+	nethtml "golang.org/x/net/html"
+
+	"github.com/DanielBlei/rabbithole/internal/feeds"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -43,9 +47,9 @@ type tourPage struct {
 	body string
 }
 
-// The tour selects real controls by class, id and attribute. Every token of
-// every selector in tour.html must exist in a page the row applies to, so a
-// rename in a template breaks here and not silently in the browser.
+// The tour selects real controls by class, id and attribute. Every selector in
+// tour.html must match an element on a page the row applies to, so a rename or
+// a move in a template breaks here and not silently in the browser.
 func TestTourSelectorsExist(t *testing.T) {
 	run := ingestBodyData{
 		ShowBanner: true,
@@ -63,12 +67,19 @@ func TestTourSelectorsExist(t *testing.T) {
 		}
 		return buf.String()
 	}
+	demoRun := run
+	demoRun.Last = &ingestRunView{Status: "ok", Counts: run.Last.Counts, Demo: true}
+	demoWeb := newEmptyWeb(t)
+	seedDemoItem(t, demoWeb)
 	pages := []tourPage{
 		{"/feed", get(t, newTestWeb(t), "/feed")},
+		{"/feed", get(t, demoWeb, "/feed")},
 		{"/sources", get(t, newEmptyWeb(t), "/sources")},
 		{"/ingest", get(t, newTestWeb(t), "/ingest")},
-		{"/ingest", render(run)},
-		{"/ingest", render(failed)},
+		{"/ingest", runnerPage(render(ingestBodyData{}))},
+		{"/ingest", runnerPage(render(run))},
+		{"/ingest", runnerPage(render(demoRun))},
+		{"/ingest", runnerPage(render(failed))},
 	}
 
 	_, feed := getBody(t, newTestWeb(t), "/feed")
@@ -82,39 +93,34 @@ func TestTourSelectorsExist(t *testing.T) {
 		for _, name := range []string{"data-ring", "data-ring-also", "data-via", "data-point"} {
 			for _, sel := range splitSelectors(attrs[name]) {
 				t.Run(attrs["data-path"]+" "+name+" "+sel, func(t *testing.T) {
-					// The demo row and banner are made by the server's demo run, which
-					// has its own tests; the card must name them literally.
-					if strings.Contains(sel, "[data-demo]") {
-						if !strings.Contains(row, sel) {
-							t.Errorf("row does not carry %q", sel)
-						}
-						return
+					matcher, err := cascadia.Parse(sel)
+					if err != nil {
+						t.Fatalf("parse %q: %v", sel, err)
 					}
-					var matching []string
+					path := regexp.MustCompile(attrs["data-path"])
 					for _, p := range pages {
-						if regexp.MustCompile(attrs["data-path"]).MatchString(p.path) {
-							matching = append(matching, p.body)
+						if !path.MatchString(p.path) {
+							continue
+						}
+						doc, err := nethtml.Parse(strings.NewReader(p.body))
+						if err != nil {
+							t.Fatalf("parse page %s: %v", p.path, err)
+						}
+						if cascadia.Query(doc, matcher) != nil {
+							return
 						}
 					}
-					if len(matching) == 0 {
-						t.Fatalf("no rendered page matches data-path %q", attrs["data-path"])
-					}
-					for _, tok := range selectorTokens(sel) {
-						found := false
-						for _, body := range matching {
-							if tok.in(body) {
-								found = true
-								break
-							}
-						}
-						if !found {
-							t.Errorf("%q: %s not present in any page for path %q", sel, tok.desc, attrs["data-path"])
-						}
-					}
+					t.Errorf("%q matches nothing in any page for path %q", sel, attrs["data-path"])
 				})
 			}
 		}
 	}
+}
+
+// runnerPage puts a rendered runner body inside the runner's modal layer, which
+// the browser does and the tour's selectors rely on.
+func runnerPage(body string) string {
+	return `<div id="modal"><div class="modal__frame modal__frame--ingest">` + body + `</div></div>`
 }
 
 // splitSelectors cuts a selector list at its top-level commas.
@@ -136,52 +142,6 @@ func splitSelectors(list string) []string {
 	}
 	if rest := strings.TrimSpace(list[start:]); rest != "" {
 		out = append(out, rest)
-	}
-	return out
-}
-
-type selectorToken struct {
-	desc string
-	re   *regexp.Regexp
-}
-
-func (k selectorToken) in(body string) bool { return k.re.MatchString(body) }
-
-var (
-	selNotRe   = regexp.MustCompile(`:not\([^)]*\)`)
-	selQuoteRe = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	selClassRe = regexp.MustCompile(`\.([A-Za-z_][\w-]*)`)
-	selIDRe    = regexp.MustCompile(`#([A-Za-z_][\w-]*)`)
-	selAttrRe  = regexp.MustCompile(`\[([\w-]+)(?:([\^$*~|]?)=(?:"([^"]*)"|'([^']*)'))?\]`)
-)
-
-// selectorTokens lists what a selector needs from the markup: its classes, ids
-// and attributes (with an exact or prefix value where it gives one).
-func selectorTokens(sel string) []selectorToken {
-	sel = selNotRe.ReplaceAllString(sel, "")
-	need := func(desc, pattern string) selectorToken {
-		return selectorToken{desc, regexp.MustCompile(pattern)}
-	}
-	var out []selectorToken
-	for _, m := range selAttrRe.FindAllStringSubmatch(sel, -1) {
-		name := `\s` + regexp.QuoteMeta(m[1])
-		value := regexp.QuoteMeta(html.EscapeString(m[3] + m[4]))
-		switch {
-		case !strings.Contains(m[0], "="):
-			out = append(out, need("attribute "+m[1], name+`[\s=>]`))
-		case m[2] == "^":
-			out = append(out, need("attribute "+m[1]+" starting "+m[3]+m[4], name+`="`+value))
-		default:
-			out = append(out, need("attribute "+m[1]+"="+m[3]+m[4], name+`="`+value+`"`))
-		}
-	}
-	bare := selQuoteRe.ReplaceAllString(selAttrRe.ReplaceAllString(sel, ""), "")
-	for _, m := range selClassRe.FindAllStringSubmatch(bare, -1) {
-		class := regexp.QuoteMeta(m[1])
-		out = append(out, need("class "+m[1], `class="(?:[^"]*\s)?`+class+`(?:\s[^"]*)?"`))
-	}
-	for _, m := range selIDRe.FindAllStringSubmatch(bare, -1) {
-		out = append(out, need("id "+m[1], `\sid="`+regexp.QuoteMeta(m[1])+`"`))
 	}
 	return out
 }
@@ -344,5 +304,14 @@ func TestTourHasNoAltT(t *testing.T) {
 	}
 	if !strings.Contains(tour, `role="dialog"`) || strings.Contains(tour, `role="region"`) {
 		t.Error("the card is a dialog, not a region")
+	}
+}
+
+func seedDemoItem(t *testing.T, w *Web) {
+	t.Helper()
+	item := feeds.Item{ID: "demo", Source: "Demo", Title: "Welcome", Link: store.DemoItemLink}
+	entry := store.DigestEntry{Item: item, Score: 10, Reason: "fixed", Model: store.DemoItemModel}
+	if err := w.db.Record(t.Context(), []feeds.Item{item}, []store.DigestEntry{entry}, time.Now()); err != nil {
+		t.Fatalf("Record: %v", err)
 	}
 }

@@ -558,12 +558,11 @@ The first-run popup's record. The only step the store accepts is `dismissed`. An
 popup, the x, the backdrop, Escape, or starting a tour writes it. The first dismissal writes the
 row; later ones keep it. Rows under any other step name are ignored.
 
-The popup shows while no ingest has run, no items are stored and no `dismissed` row exists, so a
-new database greets its user again whatever the browser remembers.
+The popup shows while no items other than the demo item are stored and no `dismissed` row exists,
+so a new database greets its user again whatever the browser remembers.
 
 The popup is for new installs only. A database that predates this table gets the `dismissed` row
-at upgrade, and the first time the web UI finds stored items without a recorded run (a CLI
-ingest), it writes that row too.
+at upgrade, and the first time the web UI finds such items, it writes that row too.
 
 The tour's position is not stored. It lives in the browser tab, so a reload keeps it and closing
 the tab ends it.

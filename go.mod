@@ -3,6 +3,7 @@ module github.com/DanielBlei/rabbithole
 go 1.26.10
 
 require (
+	github.com/andybalholm/cascadia v1.3.5
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed v1.5.0

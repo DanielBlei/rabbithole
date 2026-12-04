@@ -163,7 +163,7 @@ type chromeData struct {
 	IngDot   string      // ingest status dot: err | warn | run | "" (healthy: no dot)
 	IngSub   string      // ingest subline shown inside the open side menu
 	IngNever bool        // no run has ever been recorded
-	FirstRun bool        // no run, no items and the welcome not dismissed: gates the welcome dialog
+	FirstRun bool        // no items and the welcome not dismissed: gates the welcome dialog
 	Running  bool        // a run is live: the ingWatch fragment polls while true
 	OOB      bool        // render the fragments with hx-swap-oob
 	Account  accountData // Settings > Account; empty Mode when no gate ran

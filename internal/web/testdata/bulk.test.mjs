@@ -1204,3 +1204,12 @@ test('the tick keeps a description that select mode does not make inert', () => 
   assert.match(rowTemplate, /aria-describedby="pick-desc-\{\{\.ID\}\}"/);
   assert.match(rowTemplate, /<span id="pick-desc-\{\{\.ID\}\}" data-bulk-desc hidden>/);
 });
+
+test('an unrelated row leaving keeps a pending "all" lookup', async () => {
+  const { dom, queue } = started([{ id: 'a' }, { id: 'b' }]);
+  dom.all.click();
+  dom.document.dispatchEvent(new FakeEvent('feed:rowleft', { detail: { id: 'b' } }));
+  queue.respond(0, { ids: ['a'] });
+  await tick();
+  assert.equal(dom.count.textContent, '1 selected');
+});

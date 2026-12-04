@@ -90,7 +90,7 @@ const (
 // The built-in demo item: a fixed link and the model name its score carries.
 // Classification, briefings and the first-run checks leave it out.
 const (
-	DemoItemLink  = "https://github.com/DanielBlei/rabbithole"
+	DemoItemLink  = "https://github.com/DanielBlei/rabbithole#demo"
 	DemoItemModel = "demo"
 )
 
@@ -99,6 +99,27 @@ const (
 func demoExclusion(prefix string) (string, []any) {
 	return prefix + "link <> ? AND COALESCE(" + prefix + "llm_score_model, '') <> ?",
 		[]any{DemoItemLink, DemoItemModel}
+}
+
+// RestoreDemoItem marks the demo item unread, so a replayed demo run shows it
+// in the feed again. It does nothing when the item is absent or already unread.
+func (s *Store) RestoreDemoItem(ctx context.Context) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := s.txExec(ctx, tx,
+			"UPDATE items SET status = ?, updated_at = ? WHERE link = ? AND status <> ?",
+			StatusUnread, sqlTime(time.Now()), DemoItemLink, StatusUnread)
+		if err != nil {
+			return fmt.Errorf("restore demo item: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("restore demo item: %w", err)
+		}
+		if n == 0 {
+			return nil
+		}
+		return s.bumpVersion(ctx, tx)
+	})
 }
 
 // ErrIngestRunNotFound is returned when no history row matches the given id.
