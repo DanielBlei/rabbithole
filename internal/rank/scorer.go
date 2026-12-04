@@ -299,6 +299,15 @@ func ParseScores(raw string, items []feeds.Item) ([]ItemScore, error) {
 	out := make([]ItemScore, 0, len(parsed.Scores))
 	indices := make([]int, len(parsed.Scores))
 	unscored := 0
+	// For multi-item batches every scored index must be 1..N and unique;
+	// violation rejects the whole batch so the caller retries item-by-item
+	// rather than misattributing. Single-item batches stay lenient: any
+	// index covers that one item.
+	if len(items) > 1 {
+		if err := validateIndexes(parsed.Scores, len(items)); err != nil {
+			return nil, fmt.Errorf("%w: raw=%q", err, truncate(jsonStr, 200))
+		}
+	}
 	for i, s := range parsed.Scores {
 		indices[i] = s.Index
 		// A verdict without a usable score is dropped, never read as 0, so it gets re-asked.
@@ -307,12 +316,9 @@ func ParseScores(raw string, items []feeds.Item) ([]ItemScore, error) {
 			continue
 		}
 		idx := s.Index - 1
-		switch {
-		case len(items) == 1:
+		if len(items) == 1 {
 			// Only one possible target, whatever index the model reported.
 			idx = 0
-		case idx < 0 || idx >= len(items):
-			continue
 		}
 		out = append(out, ItemScore{
 			ID:     items[idx].ID,
@@ -328,6 +334,54 @@ func ParseScores(raw string, items []feeds.Item) ([]ItemScore, error) {
 		return nil, fmt.Errorf("no valid scores mapped from response: got indices %v, want 1-%d", indices, len(items))
 	}
 	return out, nil
+}
+
+// validateIndexes checks that every scored entry's index is 1..n and
+// unique. Unscored entries (no usable score) are ignored — they will be
+// dropped regardless of their index, so a junk entry's index must not
+// poison an otherwise valid batch. Only called for len(items) > 1.
+func validateIndexes(entries []scoreEntry, n int) error {
+	seen := make(map[int]bool, len(entries))
+	var firstNeg, firstOOR int
+	hasNeg, hasOOR, hasDup := false, false, false
+	var dupVal int
+	for _, e := range entries {
+		if !e.scored {
+			continue
+		}
+		if e.Index < 1 {
+			if !hasNeg {
+				hasNeg = true
+				firstNeg = e.Index
+			}
+			continue
+		}
+		if e.Index > n {
+			if !hasOOR {
+				hasOOR = true
+				firstOOR = e.Index
+			}
+			continue
+		}
+		if seen[e.Index] {
+			if !hasDup {
+				hasDup = true
+				dupVal = e.Index
+			}
+			continue
+		}
+		seen[e.Index] = true
+	}
+	if hasNeg {
+		return fmt.Errorf("score index %d out of valid range 1..%d (zero-based index from model)", firstNeg, n)
+	}
+	if hasOOR {
+		return fmt.Errorf("score index %d out of valid range 1..%d", firstOOR, n)
+	}
+	if hasDup {
+		return fmt.Errorf("duplicate score index %d in batch of %d", dupVal, n)
+	}
+	return nil
 }
 
 // repairAttempts bounds how many trailing entries unmarshalScores discards.
