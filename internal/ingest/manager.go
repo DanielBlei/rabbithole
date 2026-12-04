@@ -20,6 +20,7 @@ import (
 	"github.com/DanielBlei/rabbithole/internal/config"
 	"github.com/DanielBlei/rabbithole/internal/profile"
 	"github.com/DanielBlei/rabbithole/internal/profilemgr"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -446,7 +447,7 @@ func (m *Manager) execute(
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		status, msg = store.IngestStatusCancelled, "cancelled"
 	case err != nil:
-		status, msg = store.IngestStatusError, err.Error()
+		status, msg = store.IngestStatusError, redact.String(err.Error())
 	}
 	// The cycle's own logging stops at the failure point ("ingest complete" is
 	// only emitted on success), so append the outcome for the incomplete paths —

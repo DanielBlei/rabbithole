@@ -18,6 +18,7 @@ import (
 	"github.com/DanielBlei/rabbithole/internal/config"
 	"github.com/DanielBlei/rabbithole/internal/feeds"
 	"github.com/DanielBlei/rabbithole/internal/httpclient"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -123,7 +124,7 @@ func toFeedRow(f config.ResolvedFeed, h store.FeedHealth, now time.Time) feedRow
 	row := feedRowData{
 		ID:       f.ID,
 		Name:     f.Name,
-		URL:      f.URL,
+		URL:      redact.URL(f.URL),
 		Host:     hostOf(f.URL),
 		Type:     string(f.Type),
 		Enabled:  f.Enabled,

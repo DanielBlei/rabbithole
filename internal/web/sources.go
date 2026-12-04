@@ -21,6 +21,7 @@ import (
 	"github.com/DanielBlei/rabbithole/internal/httplog"
 	"github.com/DanielBlei/rabbithole/internal/ingest"
 	"github.com/DanielBlei/rabbithole/internal/library"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -631,7 +632,7 @@ func (s *Web) handleSourceExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	raw, err := config.MarshalFeeds(doc)
+	raw, err := config.MarshalFeeds(redact.FeedsDoc(doc))
 	if err != nil {
 		data.Err = err.Error()
 		s.renderFragment(w, "sourceExport", data)

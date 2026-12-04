@@ -426,6 +426,22 @@ func TestSourcesImportExport(t *testing.T) {
 	}
 }
 
+func TestSourcesExportRedactsURLCredentials(t *testing.T) {
+	e := newCLIEnv(t)
+	e.mustRun("sources", "import", e.write("feeds.yaml", `feeds:
+  - name: Private
+    url: https://user:pass@example.com/rss
+`))
+
+	out := e.mustRun("sources", "export")
+	if strings.Contains(out, "user:pass@") || strings.Contains(out, "://user:") {
+		t.Errorf("export leaked feed credentials:\n%s", out)
+	}
+	if !strings.Contains(out, "https://example.com/rss") {
+		t.Errorf("export lacks the redacted URL:\n%s", out)
+	}
+}
+
 func TestSourcesImportRefusesOtherFiles(t *testing.T) {
 	e := newCLIEnv(t)
 	for name, body := range map[string]string{
