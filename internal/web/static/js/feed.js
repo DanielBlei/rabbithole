@@ -729,7 +729,8 @@ function fetchFeed(){
   }
   function remove(row){
     // An htmx swap or a list reload may have replaced the row while it waited.
-    if (!row.parentNode) return;
+    // A replaced story group keeps its rows, so the live list is what counts.
+    if (!row.closest('.pane__body')) return;
     var group = row.closest('.story-group');
     var ids = group ? Array.prototype.map.call(
       group.querySelectorAll('.story-group__list li[data-id]'),

@@ -6,8 +6,8 @@
     <description>The built-in feed behind the demo run.</description>
     <item>
       <title>Welcome to the Rabbit Hole</title>
-      <link>https://github.com/DanielBlei/rabbithole</link>
-      <guid>https://github.com/DanielBlei/rabbithole</guid>
+      <link>https://github.com/DanielBlei/rabbithole#demo</link>
+      <guid>https://github.com/DanielBlei/rabbithole#demo</guid>
       <description>The source code, docs and issue tracker. Star it, report bugs, or read how scoring works.</description>
     </item>
   </channel>

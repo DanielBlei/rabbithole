@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -761,12 +762,14 @@ func (s *Store) EnqueueBackfill(ctx context.Context, cutoff time.Time, limit, ve
 
 // classificationItemFilter returns the predicate a claimable item satisfies,
 // prefixed with the alias the caller joined items under.
-func classificationItemFilter(alias string) string {
+func classificationItemFilter(alias string) (string, []any) {
+	noDemo, args := demoExclusion(alias + ".")
 	return alias + ".llm_score IS NOT NULL" +
 		" AND trim(" + alias + ".id) <> ''" +
 		" AND trim(" + alias + ".source) <> ''" +
 		" AND trim(" + alias + ".title) <> ''" +
-		" AND trim(" + alias + ".link) <> ''"
+		" AND trim(" + alias + ".link) <> ''" +
+		" AND " + noDemo, args
 }
 
 // classificationQueueFilter returns the predicate that makes a queue row
@@ -871,12 +874,13 @@ func (s *Store) claimClassification(
 	//    ON CONFLICT is not decoration: on Postgres two claims can both see a
 	//    missing row before either commits (read committed), and the loser's
 	//    insert must be a no-op, not a unique-violation error.
+	itemCond, itemArgs := classificationItemFilter("i")
 	insertSQL := `INSERT INTO item_classification
 			(item_id, classifier_version, status, attempts, next_attempt_at, last_error, updated_at)
 		SELECT i.id, ?, 'pending', 0, NULL, '', ?
 		FROM items i LEFT JOIN item_classification c ON c.item_id = i.id
-		WHERE c.item_id IS NULL AND ` + classificationItemFilter("i")
-	insertArgs := []any{version, nowStr}
+		WHERE c.item_id IS NULL AND ` + itemCond
+	insertArgs := append([]any{version, nowStr}, itemArgs...)
 	if itemIDs != nil {
 		insertSQL += ` AND i.id IN (` + placeholders(len(itemIDs)) + `)`
 		insertArgs = append(insertArgs, toAnySlice(itemIDs)...)
@@ -893,9 +897,9 @@ func (s *Store) claimClassification(
 	// 2. Pick the candidates, newest first.
 	selectSQL := `SELECT c.item_id
 		FROM item_classification c JOIN items i ON i.id = c.item_id
-		WHERE ` + classificationItemFilter("i") + `
+		WHERE ` + itemCond + `
 			AND ` + classificationQueueFilter("c")
-	selectArgs := []any{version, maxAttempts, nowStr, nowStr}
+	selectArgs := append(slices.Clone(itemArgs), version, maxAttempts, nowStr, nowStr)
 	if itemIDs != nil {
 		selectSQL += ` AND c.item_id IN (` + placeholders(len(itemIDs)) + `)`
 		selectArgs = append(selectArgs, toAnySlice(itemIDs)...)
@@ -937,6 +941,7 @@ func (s *Store) claimClassification(
 	//    backoff: the lease, not next_attempt_at, now bounds crash recovery.
 	claimArgs := append([]any{token, sqlTimeOrNull(now.Add(lease)), version, version, nowStr},
 		toAnySlice(ids)...)
+	claimArgs = append(claimArgs, itemArgs...)
 	claimArgs = append(claimArgs, version, maxAttempts, nowStr, nowStr)
 	if _, err := s.txExec(ctx, tx, `UPDATE item_classification SET
 			claim_token = ?, claim_expires_at = ?, classifier_version = ?,
@@ -945,7 +950,7 @@ func (s *Store) claimClassification(
 			status = 'pending', last_error = ''
 		WHERE item_id IN (`+placeholders(len(ids))+`)
 			AND EXISTS (SELECT 1 FROM items i WHERE i.id = item_classification.item_id
-				AND `+classificationItemFilter("i")+`)
+				AND `+itemCond+`)
 			AND `+classificationQueueFilter("item_classification"),
 		claimArgs...); err != nil {
 		return nil, fmt.Errorf("claim classification items: %w", err)

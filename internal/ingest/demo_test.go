@@ -120,8 +120,8 @@ func TestRunDemoIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if row.Status != store.StatusSkipped {
-		t.Errorf("status = %q, want the hidden item to stay hidden", row.Status)
+	if row.Status != store.StatusUnread {
+		t.Errorf("status = %q, want the replay to bring the hidden item back", row.Status)
 	}
 }
 

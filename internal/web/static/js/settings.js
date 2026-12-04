@@ -984,9 +984,20 @@
     if (link.getAttribute('href').charAt(0) === '#') return;
     e.preventDefault();
     var href = link.href;
-    ask('Your settings changes are not saved yet.', function(){ window.location.href = href; },
+    var going = false;
+    ask('Your settings changes are not saved yet.', function(){ going = true; window.location.href = href; },
       {title: 'You have unsaved changes', yes: 'Discard', no: 'Keep editing', save: 'Save it and go',
        saveAction: function(done, fail){ saveThen(href, done, fail); }});
+    // Says so when the dialog goes away without leaving. Observers run after
+    // the click that proceeds has finished, so going is set by then.
+    var shown = askLayer && askLayer.firstElementChild;
+    if (!shown) return;
+    var gone = new MutationObserver(function(){
+      if (askLayer.contains(shown)) return;
+      gone.disconnect();
+      if (!going) document.dispatchEvent(new CustomEvent('leave:stay'));
+    });
+    gone.observe(askLayer, {childList: true});
   });
   window.addEventListener('beforeunload', function(e){
     if (!dirty()) return;

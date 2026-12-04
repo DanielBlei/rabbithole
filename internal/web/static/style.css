@@ -2071,7 +2071,9 @@ body.nav-open .navtab{opacity:0;pointer-events:none;}
    not dim the card. */
 .tour--modal{z-index:var(--z-tour-over);}
 .tour:focus-visible{outline:1px solid var(--accent);outline-offset:2px;}
-.tour__body{display:flex;flex-direction:column;}
+/* Scrolls when the viewport is shorter than the card; the padding keeps focus
+   outlines from being clipped. */
+.tour__body{display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(var(--tour-max, 100vh) - 32px);margin:-4px;padding:4px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--e3-line) transparent;}
 /* The bunny, when a step has one, takes the left column; otherwise the text
    spans the card. */
 .tour__step{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;align-items:start;}

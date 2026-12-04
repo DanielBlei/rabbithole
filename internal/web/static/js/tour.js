@@ -9,6 +9,8 @@
 // a database that has since been reset is dropped. A step has one or more
 // sections (variants) and each section lists rows; the card is re-evaluated
 // whenever the page changes under it.
+// While the card shows beside the runner, the runner stops declaring itself
+// modal, so assistive technology can reach the card.
 //
 // Sections: data-tour-n is the step number (the total is the largest). A
 // section's data-tour-when is a space-separated list of conditions and the
@@ -119,7 +121,8 @@
   if (!card || !mask) return;
 
   // ---- state -------------------------------------------------------------
-  var state = null;        // {step, sync, open, ran}
+  var state = null;        // {step, sync, open, ran, runWanted}
+  var unmodal = null;      // the runner frame whose aria-modal is lifted
   var cur = null;          // {row, ring} of the section on show
   var ringEl = null;
   var alsoEls = [];        // extra spotlight targets of the row on show
@@ -133,6 +136,8 @@
   var origin = null;       // the control that started the tour, for returning focus
   var wantFocus = false;   // the card takes focus the next time it shows
   var navigating = false;  // a click is carrying the page away; nothing renders meanwhile
+  var held = 0;            // timer that gives up on a click that did not leave
+  var starting = false;    // the tour is waiting on the page change that opens it
   var total = 0;
   var dim = mask.querySelector('.tour-mask__dim');
   var edge = mask.querySelector('.tour-mask__edge');
@@ -279,6 +284,13 @@
     ringEl = el;
   }
 
+  function setModality(frame){
+    if (unmodal === frame) return;
+    if (unmodal) unmodal.setAttribute('aria-modal', 'true');
+    unmodal = frame;
+    if (frame) frame.removeAttribute('aria-modal');
+  }
+
   // ---- render ------------------------------------------------------------
   function hideCard(){
     cur = null;
@@ -286,6 +298,7 @@
     alsoEls = [];
     setRing(null);
     card.hidden = true;
+    setModality(null);
     drawMask(null);
   }
   // A section whose advance condition holds moves the step on by itself.
@@ -302,6 +315,10 @@
   }
   function render(depth){
     if (!state || navigating) return;
+    if (state.runWanted && document.getElementById('ingestBody')) {
+      state.runWanted = false;
+      runDemo();
+    }
     var list = sectionsOf(state.step);
     if (!list.length) { end(); return; }
     if (!(depth > 3) && advance(list)) { render((depth || 0) + 1); return; }
@@ -325,6 +342,7 @@
     alsoEls = picked.also;
     setRing(cur.ring);
     card.hidden = false;
+    setModality(runnerFrame());
     var moved = shown !== section;
     var stepMoved = shown !== null && shown.getAttribute('data-tour-step') !== section.getAttribute('data-tour-step');
     shown = section;
@@ -441,6 +459,8 @@
     } else {
       drawMask(null);
     }
+    // The card scrolls inside itself when the viewport is shorter than it.
+    card.style.setProperty('--tour-max', Math.max(0, bottom - top0 - MARGIN) + 'px');
     var cw = card.offsetWidth, ch = card.offsetHeight;
     var side = null, left = 0, top = 0;
     if (box) {
@@ -452,8 +472,7 @@
       };
       for (var i = 0; i < order.length && !side; i++) {
         var p = spot[order[i]]();
-        // Below its target a card is under the topbar whatever the target is.
-        if (p[0] < MARGIN || p[0] + cw > vw - MARGIN || (p[1] < top0 && order[i] !== 'below') || p[1] + ch > bottom) continue;
+        if (p[0] < MARGIN || p[0] + cw > vw - MARGIN || p[1] < top0 || p[1] + ch > bottom) continue;
         side = order[i]; left = p[0]; top = p[1];
       }
     }
@@ -524,7 +543,9 @@
   function end(byPerson){
     state = null;
     navigating = false;
+    starting = false;
     clearTimeout(late);
+    clearTimeout(held);
     try { sessionStorage.removeItem(KEY); } catch (err) { /* nothing to clear */ }
     hideCard();
     applyReveal([]);
@@ -542,14 +563,20 @@
   function leave(via, to, from){
     var link = firstVisible(via) || document.querySelector(via);
     if (!link) return false;
+    if (depart(to, from)) link.click();
+    return true;
+  }
+  // Readies the tour for a click that is about to leave the page. False when the
+  // position cannot be saved, which ends the tour.
+  function depart(to, from){
     navigating = true;
     hideCard();
     applyReveal([]);
     state.step = to;
     state.open = to === RUNNER_STEPS[0];
-    if (!save()) { end(); return true; }
-    link.click();
-    setTimeout(function(){
+    if (!save()) { end(); return false; }
+    clearTimeout(held);
+    held = setTimeout(function(){
       if (!state || !navigating) return;
       navigating = false;
       state.step = from;
@@ -558,6 +585,14 @@
       render();
     }, NAV_WAIT_MS);
     return true;
+  }
+  // The row of the section on show whose lit control the person clicked
+  // themselves, in this tab.
+  function viaRow(e){
+    var row = cur && cur.row;
+    var via = row && row.getAttribute('data-via');
+    if (!via || navigating || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return null;
+    return e.target.closest(via) ? row : null;
   }
   function next(){
     var row = cur && cur.row;
@@ -583,8 +618,8 @@
       chip.click();
       return;
     }
-    if (tries < OPEN_TRIES) setTimeout(function(){ if (state) openRunner(tries + 1); }, OPEN_DELAY_MS);
-    else { state.open = false; save(); }
+    if (tries < OPEN_TRIES) setTimeout(function(){ if (state && state.open) openRunner(tries + 1); }, OPEN_DELAY_MS);
+    else { state.open = false; state.runWanted = false; save(); }
   }
   // The demo run is the only run the tour starts, so the runner's own Run
   // controls are redirected to it while the runner is being explained.
@@ -593,6 +628,14 @@
     state.ran = true;
     save();
     if (window.htmx) htmx.ajax('POST', DEMO_RUN_URL, {target: '#ingestBody', swap: 'outerHTML'});
+  }
+  // The card's run button with the runner closed: it has nowhere to post into,
+  // so the runner is opened first and render() starts the run.
+  function runAfterOpening(){
+    state.runWanted = true;
+    state.open = true;
+    if (!save()) { end(); return; }
+    openRunner(0);
   }
 
   // ---- start -------------------------------------------------------------
@@ -618,9 +661,11 @@
       wantFocus = true;
       var link = document.querySelector('.topbar__nav a[href="/feed"]');
       navigating = true;
+      starting = true;
       hideCard();
       if (link) link.click(); else location.assign('/feed');
-      setTimeout(function(){
+      clearTimeout(held);
+      held = setTimeout(function(){
         if (!state || !navigating) return;
         navigating = false;
         render();
@@ -641,6 +686,7 @@
     if (!t || !t.closest) return;
     var starter = t.closest('[data-tour-start]');
     var inPopup = !!(dialog && starter && dialog.contains(starter));
+    var lit;
     if (dialog) {
       if (inPopup) dialog.setAttribute('data-intent', 'tour');
       else dialog.removeAttribute('data-intent');
@@ -653,8 +699,21 @@
         if (t.closest('[data-tour-end]')) { end(true); return; }
         if (t.closest('.tour__link')) { end(); return; }
         if (t.closest('[data-tour-finish]')) { end(true); return; }
-        if (t.closest('[data-tour-run]')) { state.step = RUNNER_STEPS[1]; state.ran = true; save(); }
+        if (t.closest('[data-tour-run]')) {
+          if (!document.getElementById('ingestBody')) {
+            e.preventDefault();
+            e.stopPropagation();
+            runAfterOpening();
+            return;
+          }
+          state.step = RUNNER_STEPS[1];
+          state.ran = true;
+          save();
+        }
         if (t.closest('[data-tour-next]')) next();
+      } else if ((lit = viaRow(e))) {
+        depart(lit.getAttribute('data-to'), state.step);
+        return;
       } else if (RUNNER_STEPS.indexOf(state.step) >= 0) {
         var run = t.closest('#modal [hx-post="/ingest/run"]');
         if (run && !run.disabled) {
@@ -671,9 +730,22 @@
   window.addEventListener('scroll', place, {passive: true, capture: true});
   window.addEventListener('popstate', pass);
   window.addEventListener('load', pass);
-  // A page restored from the back-forward cache is no longer mid-navigation.
+  // A page restored from the back-forward cache is no longer mid-navigation, and
+  // the tour may have moved or ended since: the saved position is the truth.
   window.addEventListener('pageshow', function(e){
-    if (e.persisted) { navigating = false; pass(); }
+    if (!e.persisted) return;
+    navigating = false;
+    clearTimeout(held);
+    var now = load();
+    if (!now) { if (state) end(); return; }
+    state = now;
+    activate();
+    pass();
+  });
+  // The person chose to stay on the page: a tour that was starting by leaving it
+  // is dropped, and a step that was leaving returns.
+  document.addEventListener('leave:stay', function(){
+    if (state && starting) end();
   });
   // Escape and Arrow Right belong to the tour only while focus is in the card;
   // capture phase, so modal.js sees Escape already handled and leaves the runner.

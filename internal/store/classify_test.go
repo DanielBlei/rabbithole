@@ -889,3 +889,77 @@ func TestRescoreCandidatesExcludeDemo(t *testing.T) {
 		t.Errorf("story items = %+v, want only the real item", stories)
 	}
 }
+
+func TestClaimClassificationExcludesDemo(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seedScoredItem(t, db, "real", now.Add(-time.Hour))
+	demo := feeds.Item{ID: "demo", Source: "Demo", Title: "Welcome", Link: DemoItemLink, Published: now}
+	if err := db.Record(ctx, []feeds.Item{demo}, []DigestEntry{{
+		Item: demo, Score: 10, Reason: "fixed", Model: DemoItemModel,
+	}}, now); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+
+	got, err := db.ClaimClassification(ctx, 1, now, 10, 5, time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimClassification: %v", err)
+	}
+	if len(got) != 1 || got[0].Item.ID != "real" {
+		t.Errorf("claimed = %+v, want only the real item", got)
+	}
+}
+
+func TestFeedbackExamplesExcludeDemo(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	demo := feeds.Item{ID: "demo", Source: "Demo", Title: "Welcome", Link: DemoItemLink, Published: now}
+	if err := db.Record(ctx, []feeds.Item{demo}, []DigestEntry{{
+		Item: demo, Score: 10, Reason: "fixed", Model: DemoItemModel,
+	}}, now); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	score := 5
+	if err := db.UpdateUserStateByID(ctx, "demo", UserPatch{UserScore: &score}); err != nil {
+		t.Fatalf("SetUserState: %v", err)
+	}
+
+	got, err := db.queryFeedback(ctx, score, nil, 10)
+	if err != nil {
+		t.Fatalf("queryFeedback: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("examples = %+v, want none", got)
+	}
+}
+
+func TestRestoreDemoItem(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := db.RestoreDemoItem(ctx); err != nil {
+		t.Fatalf("RestoreDemoItem without the item: %v", err)
+	}
+	demo := feeds.Item{ID: "demo", Source: "Demo", Title: "Welcome", Link: DemoItemLink, Published: now}
+	if err := db.Record(ctx, []feeds.Item{demo}, []DigestEntry{{
+		Item: demo, Score: 10, Reason: "fixed", Model: DemoItemModel,
+	}}, now); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	hidden := StatusSkipped
+	if err := db.UpdateUserStateByID(ctx, "demo", UserPatch{Status: &hidden}); err != nil {
+		t.Fatalf("SetUserState: %v", err)
+	}
+	if err := db.RestoreDemoItem(ctx); err != nil {
+		t.Fatalf("RestoreDemoItem: %v", err)
+	}
+	row, err := db.GetByID(ctx, "demo")
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if row.Status != StatusUnread {
+		t.Errorf("status = %q, want unread", row.Status)
+	}
+}

@@ -115,6 +115,11 @@ func run(
 		logger.Info().Str("feed", demoFeed.Name).Msg("demo feed: Demo (built-in, no network)")
 		active = []config.ResolvedFeed{demoFeed}
 		results = []feeds.Result{fetchDemo()}
+		if opts.Record {
+			if err := db.RestoreDemoItem(ctx); err != nil {
+				return Outcome{}, err
+			}
+		}
 		_, failed = tallyFetches(results)
 	} else {
 		// One read of the feed set for the whole run. The Sources page can edit

@@ -34,6 +34,7 @@
   var generation = 0;    // moves with the selection, so a late reply can tell it is stale
   var inFlight = false;
   var request = 0;       // names the action in flight, so a superseded one settles silently
+  var listRequest = 0;   // names the latest list reload, so an older reply is dropped
   var clearWanted = false; // a clear asked for while an action was in flight
   var pending = false;   // "all" is waiting for its ids
   var stale = false;     // the filters moved on and the page is about to be replaced
@@ -233,7 +234,9 @@
   // Swaps in the list as the server now renders it, along with the counts that
   // describe it. Note text typed but not applied is carried over by item id.
   function reloadList(){
+    var mine = ++listRequest;
     return fetchFeed().then(function(doc){
+      if (mine !== listRequest) return;
       var nextPane = doc.getElementById('pane');
       var nextBody = nextPane && nextPane.querySelector('.pane__body');
       // No rows means the zero-state, which only a whole page renders.
@@ -414,7 +417,10 @@
   });
   // A row that left the view on its own action takes its place in the selection.
   document.addEventListener('feed:rowleft', function(e){
-    if (selected.delete(e.detail.id) && snapshot !== null) snapshot = snapshot - 1 || null;
+    var held = selected.delete(e.detail.id);
+    if (held && snapshot !== null) snapshot = snapshot - 1 || null;
+    // A pending "all" lookup stays wanted when the selection is as it was.
+    if (!held && pending) return;
     changed();
   });
 
