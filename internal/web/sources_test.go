@@ -869,6 +869,20 @@ func TestSourcesExportRoundTrips(t *testing.T) {
 	}
 }
 
+func TestSourcesExportRedactsURLCredentials(t *testing.T) {
+	w, _ := sourcesTestWeb(t, config.FeedsDoc{
+		Feeds: []config.Feed{{Name: "Private", URL: "https://user:pass@example.com/rss"}},
+	})
+
+	out := get(t, w, "/sources/export")
+	if strings.Contains(out, "user:pass@") || strings.Contains(out, "://user:") {
+		t.Errorf("export leaked feed credentials; body=%s", out)
+	}
+	if !strings.Contains(out, "https://example.com/rss") {
+		t.Errorf("export lacks the redacted URL; body=%s", out)
+	}
+}
+
 // Manage is a whole page: it carries the document and the layout. The editor
 // lives on it; defaults and export open as dialogs over it, so their targets
 // are #modalTop.

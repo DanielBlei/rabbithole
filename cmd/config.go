@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DanielBlei/rabbithole/internal/config"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -377,7 +378,7 @@ func runSourcesExport(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	}
-	text, err := config.MarshalFeeds(doc)
+	text, err := config.MarshalFeeds(redact.FeedsDoc(doc))
 	if err != nil {
 		return err
 	}
