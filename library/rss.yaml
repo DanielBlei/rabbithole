@@ -69,7 +69,7 @@ groups:
         labels: [Infra, Security, AI]
 
       - name: GitHub blog
-        url: https://github.blog/feed/
+        url: https://blog.github.com/feed/
         description: Product, engineering and open source news from GitHub.
         labels: [Open Source, Developer Tools]
 
@@ -364,11 +364,6 @@ groups:
         description: Engineering and product posts about the Zed editor and its AI features.
         labels: [Developer Tools, Software Engineering, AI]
         max_items: 25
-
-      - name: GitHub Copilot blog
-        url: https://github.blog/ai-and-ml/github-copilot/feed/
-        description: Longer posts on what Copilot can do and how teams use it.
-        labels: [AI, Developer Tools, Agents]
 
       - name: Goose blog
         url: https://goose-docs.ai/blog/rss.xml
