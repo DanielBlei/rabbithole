@@ -49,10 +49,13 @@ directly the way `items` does.
 flowchart TD
     P[resolve active profile once] --> A
     A[configured sources] --> B[fetch by source type<br/>through the guarded client]
-    B --> C{new, and inside<br/>the window?}
+    B --> C{inside the<br/>window?}
     C -- no --> D[skip]
-    C -- yes --> E[title + source + summary<br/>summary capped at 1500 chars]
-    E --> F[group into batches<br/>batch_size per request]
+    C -- yes --> R[resolve canonical identity<br/>by ID, GUID, and exact link]
+    R --> E{unscored canonical row?}
+    E -- no --> M[persist conservative<br/>identity metadata only]
+    E -- yes --> S[title + source + summary<br/>summary capped at 1500 chars]
+    S --> F[group into batches<br/>batch_size per request]
     F --> G[send with your profile and<br/>optional feedback snapshot<br/>max_parallel requests in flight]
     G --> H[score 0-10 + a reason,<br/>as JSON of a fixed shape]
     H --> I[(store: score, reason, model,<br/>profile and feedback provenance)]
