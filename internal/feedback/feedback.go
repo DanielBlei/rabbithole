@@ -24,6 +24,7 @@ const MinExamples = 3
 // Example is an explicitly rated item and the content needed to represent it.
 type Example struct {
 	ItemID      string
+	GUID        string
 	Link        string
 	Title       string
 	Source      string
@@ -81,8 +82,8 @@ func Select(examples []Example) Selection {
 	return SelectExcluding(examples, nil)
 }
 
-// SelectExcluding is Select with any example whose item ID or link is in
-// excluded removed before ordering and capping. Callers pass the operation's
+// SelectExcluding is Select with any example whose namespaced item ID, GUID, or
+// link is in excluded removed before ordering and capping. Callers pass the operation's
 // full candidate set so an article never appears as an example for its own
 // score, including when a feed reissues the same link under a new GUID.
 // Filtering before the caps keeps the selection deterministic and lets Active
@@ -108,13 +109,18 @@ func SelectExcluding(examples []Example, excluded map[string]struct{}) Selection
 }
 
 func isExcluded(example Example, excluded map[string]struct{}) bool {
-	if _, skip := excluded[example.ItemID]; skip {
+	if _, skip := excluded["id:"+example.ItemID]; skip {
 		return true
+	}
+	if example.GUID != "" {
+		if _, skip := excluded["guid:"+example.GUID]; skip {
+			return true
+		}
 	}
 	if example.Link == "" {
 		return false
 	}
-	_, skip := excluded[example.Link]
+	_, skip := excluded["link:"+example.Link]
 	return skip
 }
 

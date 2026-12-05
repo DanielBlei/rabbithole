@@ -52,7 +52,7 @@ func (s *Store) ItemIDsByIdentifiers(ctx context.Context, identifiers []string) 
 			args = append(args, id)
 		}
 		rows, err := s.query(ctx,
-			`SELECT id, link FROM items WHERE id IN (`+placeholders+`) OR link IN (`+placeholders+`)`,
+			`SELECT id, COALESCE(link, '') FROM items WHERE id IN (`+placeholders+`) OR link IN (`+placeholders+`)`,
 			args...)
 		if err != nil {
 			return nil, fmt.Errorf("resolve item identifiers: %w", err)

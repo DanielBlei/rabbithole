@@ -34,11 +34,11 @@ type ScoreReplacement struct {
 func (s *Store) RecentScoredItems(ctx context.Context, cutoff time.Time) ([]feeds.Item, error) {
 	noDemo, args := demoExclusion("")
 	args = append(args, sqlTime(cutoff))
-	rows, err := s.query(ctx, `SELECT id, source, title, link,
+	rows, err := s.query(ctx, `SELECT id, source, title, COALESCE(link, ''),
 		COALESCE(summary, ''), published_at, COALESCE(tags, '')
 		FROM items
 		WHERE llm_score IS NOT NULL
-			AND trim(id) <> '' AND trim(source) <> '' AND trim(title) <> '' AND trim(link) <> ''
+			AND trim(id) <> '' AND trim(source) <> '' AND trim(title) <> ''
 			AND `+noDemo+`
 			AND `+itemDate+` >= ?
 		ORDER BY `+itemDate+` DESC, id ASC`, args...)

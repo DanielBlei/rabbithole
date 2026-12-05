@@ -95,10 +95,10 @@ func (s *Store) StoryItems(ctx context.Context, limit int) ([]StoryItem, error) 
 	}
 	noDemo, args := demoExclusion("")
 	args = append(args, limit)
-	rows, err := s.query(ctx, `SELECT id, source, title, link, COALESCE(summary, ''),
+	rows, err := s.query(ctx, `SELECT id, source, title, COALESCE(link, ''), COALESCE(summary, ''),
 		published_at, created_at, COALESCE(llm_score, 0)
 		FROM items
-		WHERE trim(id) <> '' AND trim(source) <> '' AND trim(title) <> '' AND trim(link) <> ''
+		WHERE trim(id) <> '' AND trim(source) <> '' AND trim(title) <> ''
 			AND `+noDemo+`
 		ORDER BY `+itemDate+` DESC, id ASC
 		LIMIT ?`, args...)

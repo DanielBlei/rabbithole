@@ -211,7 +211,7 @@ func TestSelectExcluding(t *testing.T) {
 	})
 
 	t.Run("excludes before capping and backfills", func(t *testing.T) {
-		excluded := map[string]struct{}{"p6": {}, "p5": {}, "p4": {}}
+		excluded := map[string]struct{}{"id:p6": {}, "id:p5": {}, "id:p4": {}}
 		got := SelectExcluding(examples, excluded)
 		if gotIDs := ids(got.Positive); !reflect.DeepEqual(gotIDs, []string{"p3", "p2", "p1"}) {
 			t.Errorf("positive IDs = %v, want p3, p2, p1 after exclusion", gotIDs)
@@ -223,7 +223,7 @@ func TestSelectExcluding(t *testing.T) {
 			{ItemID: "fresh-id", Link: "https://x.test/reissued", UserScore: 10, PublishedAt: date(2)},
 			{ItemID: "kept", Link: "https://x.test/kept", UserScore: 10, PublishedAt: date(1)},
 		}
-		excluded := map[string]struct{}{"https://x.test/reissued": {}}
+		excluded := map[string]struct{}{"link:https://x.test/reissued": {}}
 		got := SelectExcluding(examples, excluded)
 		if gotIDs := ids(got.Positive); !reflect.DeepEqual(gotIDs, []string{"kept"}) {
 			t.Errorf("positive IDs = %v, want only the non-matching link", gotIDs)
@@ -231,13 +231,13 @@ func TestSelectExcluding(t *testing.T) {
 	})
 
 	t.Run("mixed feedback keeps active after exclusion", func(t *testing.T) {
-		excluded := map[string]struct{}{"p1": {}, "n1": {}}
+		excluded := map[string]struct{}{"id:p1": {}, "id:n1": {}}
 		got := SelectExcluding(examples, excluded)
 		if !got.Active() {
 			t.Fatalf("selection is inactive: %+v", got)
 		}
 		for _, example := range append(got.Positive, got.Negative...) {
-			if _, skip := excluded[example.ItemID]; skip {
+			if _, skip := excluded["id:"+example.ItemID]; skip {
 				t.Errorf("excluded item %s remained in feedback", example.ItemID)
 			}
 		}
@@ -245,7 +245,7 @@ func TestSelectExcluding(t *testing.T) {
 
 	t.Run("one-sided feedback below threshold after exclusion", func(t *testing.T) {
 		oneSided := []Example{positive("p1", 1), positive("p2", 2), positive("p3", 3)}
-		excluded := map[string]struct{}{"p1": {}, "p2": {}}
+		excluded := map[string]struct{}{"id:p1": {}, "id:p2": {}}
 		got := SelectExcluding(oneSided, excluded)
 		if got.Active() || len(got.Positive) != 1 || len(got.Negative) != 0 {
 			t.Errorf("selection = %+v, want only p3 (inactive)", got)
@@ -255,7 +255,7 @@ func TestSelectExcluding(t *testing.T) {
 	t.Run("excluding every example deactivates feedback", func(t *testing.T) {
 		excluded := map[string]struct{}{}
 		for _, example := range examples {
-			excluded[example.ItemID] = struct{}{}
+			excluded["id:"+example.ItemID] = struct{}{}
 		}
 		if got := SelectExcluding(examples, excluded); got.Active() {
 			t.Errorf("selection = %+v, want inactive after excluding every example", got)

@@ -144,7 +144,9 @@ func Render(day time.Time, results []rank.Result) string {
 			meta += " · " + r.Item.Published.Format("2 Jan 2006")
 		}
 		fmt.Fprintf(&b, "%s\n", meta)
-		fmt.Fprintf(&b, "<%s>\n\n", r.Item.Link)
+		if r.Item.Link != "" {
+			fmt.Fprintf(&b, "<%s>\n\n", r.Item.Link)
+		}
 	}
 	return b.String()
 }

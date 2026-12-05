@@ -4,6 +4,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -118,14 +119,31 @@ func TestOpenMigratesV4FeedbackProvenance(t *testing.T) {
 	}}, time.Now()); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
-	for _, column := range []string{
-		"llm_feedback_positive", "llm_feedback_negative", "llm_feedback_hash",
-	} {
-		if _, err := db.exec(ctx, "ALTER TABLE items DROP COLUMN "+column); err != nil {
-			t.Fatalf("drop %s: %v", column, err)
+	// A fresh database is already version 6. Make the fixture look like the
+	// version-4 schema so initSchema exercises 4 -> 5 -> 6 in order.
+	if onPostgres() {
+		if _, err := db.exec(ctx, "DROP INDEX IF EXISTS idx_items_feed_id"); err != nil {
+			t.Fatalf("drop feed index: %v", err)
 		}
+		if _, err := db.exec(ctx, "ALTER TABLE items DROP CONSTRAINT items_link_not_empty"); err != nil {
+			t.Fatalf("drop link check: %v", err)
+		}
+		for _, column := range []string{"guid", "feed_id", "identity_kind"} {
+			if _, err := db.exec(ctx, "ALTER TABLE items DROP COLUMN "+column); err != nil {
+				t.Fatalf("drop %s: %v", column, err)
+			}
+		}
+	} else {
+		rebuildSQLiteItemsV4Fixture(t, db)
 	}
 	if onPostgres() {
+		for _, column := range []string{
+			"llm_feedback_positive", "llm_feedback_negative", "llm_feedback_hash",
+		} {
+			if _, err := db.exec(ctx, "ALTER TABLE items DROP COLUMN "+column); err != nil {
+				t.Fatalf("drop %s: %v", column, err)
+			}
+		}
 		if _, err := db.exec(ctx, "UPDATE schema_version SET version = 4 WHERE id = 1"); err != nil {
 			t.Fatalf("set version 4: %v", err)
 		}
@@ -144,18 +162,81 @@ func TestOpenMigratesV4FeedbackProvenance(t *testing.T) {
 	if row.LLMScore == nil || *row.LLMScore != 7 || row.LLMFeedbackHash != nil {
 		t.Fatalf("historical row after migration = %+v", row)
 	}
-	if err := db.Record(ctx, []feeds.Item{item}, []DigestEntry{{
-		Item: item, Score: 8, Reason: "new", Model: "m",
+	migratedItem := feeds.Item{ID: "migrated", Source: "S", Title: "Migrated", Link: "https://x/migrated"}
+	if err := db.Record(ctx, []feeds.Item{migratedItem}, []DigestEntry{{
+		Item: migratedItem, Score: 8, Reason: "new", Model: "m",
 		ProfileID: "prof", ProfileName: "Profile", ProfileHash: "profile-hash",
 		FeedbackPositive: 2, FeedbackNegative: 1, FeedbackHash: "migrated-hash",
 	}}, time.Now()); err != nil {
 		t.Fatalf("Record after migration: %v", err)
 	}
-	row, err = db.Get(ctx, item.ID)
+	row, err = db.Get(ctx, migratedItem.ID)
 	if err != nil {
 		t.Fatalf("Get after migration write: %v", err)
 	}
 	if row.LLMFeedbackHash == nil || *row.LLMFeedbackHash != "migrated-hash" {
 		t.Fatalf("migrated columns unavailable: %+v", row)
+	}
+}
+
+func rebuildSQLiteItemsV4Fixture(t *testing.T, db *Store) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := db.db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("reserve fixture connection: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		t.Fatalf("disable fixture foreign keys: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("begin fixture rebuild: %v", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		}
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON")
+	}()
+	stmts := []string{
+		`DROP TABLE IF EXISTS items_v4_fixture`,
+		`CREATE TABLE items_v4_fixture (
+			id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL,
+			link TEXT NOT NULL UNIQUE, summary TEXT, published_at TIMESTAMP,
+			created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL,
+			llm_score INTEGER, llm_score_reason TEXT, llm_score_model TEXT,
+			llm_profile_id TEXT, llm_profile_name TEXT, llm_profile_hash TEXT,
+			digested_on DATE, status TEXT NOT NULL DEFAULT 'unread',
+			user_score INTEGER, user_note TEXT, bookmarked BOOLEAN NOT NULL DEFAULT 0,
+			tags TEXT)`,
+		`INSERT INTO items_v4_fixture
+			(id, source, title, link, summary, published_at, created_at, updated_at,
+			 llm_score, llm_score_reason, llm_score_model, llm_profile_id,
+			 llm_profile_name, llm_profile_hash, digested_on, status, user_score,
+			 user_note, bookmarked, tags)
+			SELECT id, source, title, link, summary, published_at, created_at, updated_at,
+			 llm_score, llm_score_reason, llm_score_model, llm_profile_id,
+			 llm_profile_name, llm_profile_hash, digested_on, status, user_score,
+			 user_note, bookmarked, tags FROM items`,
+		`DROP TABLE items`,
+		`ALTER TABLE items_v4_fixture RENAME TO items`,
+		`PRAGMA user_version = 4`,
+	}
+	for _, stmt := range stmts {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("build version-4 fixture: %v", err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		t.Fatalf("commit fixture rebuild: %v", err)
+	}
+	committed = true
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatalf("restore fixture foreign keys: %v", err)
+	}
+	if err := validateSQLiteConnection(ctx, conn); err != nil {
+		t.Fatalf("validate fixture: %v", err)
 	}
 }

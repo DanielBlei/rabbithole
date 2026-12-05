@@ -37,7 +37,7 @@ func (s *Store) DigestItems(ctx context.Context, start, end time.Time, limit int
 	}
 	noDemo, args := demoExclusion("")
 	args = append(args, sqlTime(start), sqlTime(end), limit)
-	rows, err := s.query(ctx, `SELECT id, source, title, link,
+	rows, err := s.query(ctx, `SELECT id, source, title, COALESCE(link, ''),
 		published_at, created_at,
 		llm_score, COALESCE(llm_score_reason, '')
 		FROM items
