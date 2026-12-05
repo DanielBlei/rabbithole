@@ -41,6 +41,7 @@ const (
 
 // Source identifies a feed to fetch. Tags are the feed's configured labels,
 type Source struct {
+	ID   string
 	Name string
 	URL  string
 	Tags []string
@@ -53,6 +54,9 @@ type Result struct {
 	Source Source
 	Items  []Item
 	Err    error
+	// IdentitySkipped counts entries with no GUID, link, or usable fallback
+	// identity material. They are dropped explicitly rather than collapsed.
+	IdentitySkipped int
 	// Site is the feed's own site address from its link, empty when the feed
 	// declares none or the source is not a feed.
 	Site    string
@@ -109,13 +113,25 @@ func fetchAll(ctx context.Context, client *http.Client, sources []Source, maxFee
 			start := time.Now()
 			// gofeed.Parser lazily initializes internal state on first use and
 			// is not goroutine-safe, so each fetch gets its own (cheap) parser.
-			items, site, err := fetchOne(ctx, newParser(client, maxFeed), src)
-			res := Result{Source: src, Items: items, Site: site, Err: err, Elapsed: time.Since(start), At: time.Now()}
+			items, site, identitySkipped, err := fetchOne(ctx, newParser(client, maxFeed), src)
+			res := Result{
+				Source:          src,
+				Items:           items,
+				Site:            site,
+				IdentitySkipped: identitySkipped,
+				Err:             err,
+				Elapsed:         time.Since(start),
+				At:              time.Now(),
+			}
 			if err != nil {
 				logger.Warn().Str("feed", src.Name).Err(err).Msg("skipping feed")
 			} else {
 				logger.Debug().Str("feed", src.Name).Int("items", len(items)).
 					Str("elapsed", res.Elapsed.Round(100*time.Millisecond).String()).Msg("feed fetched")
+				if identitySkipped > 0 {
+					logger.Warn().Str("feed", src.Name).Int("items", identitySkipped).
+						Msg("skipped items without stable identity material")
+				}
 			}
 			results[i] = res
 		}(i, src)
@@ -135,18 +151,19 @@ func newParser(client *http.Client, maxFeed int64) *gofeed.Parser {
 }
 
 // fetchOne returns a feed's items and its site address (http or https only).
-func fetchOne(ctx context.Context, parser *gofeed.Parser, src Source) ([]Item, string, error) {
+func fetchOne(ctx context.Context, parser *gofeed.Parser, src Source) ([]Item, string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 
 	feed, err := parser.ParseURLWithContext(src.URL, ctx)
 	if errors.Is(err, gofeed.ErrResponseTooLarge) {
-		return nil, "", fmt.Errorf("%w: over %d bytes", httpclient.ErrTooLarge, parser.MaxByteSize)
+		return nil, "", 0, fmt.Errorf("%w: over %d bytes", httpclient.ErrTooLarge, parser.MaxByteSize)
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
-	return itemsFromFeed(src, feed), siteLink(src.URL, feed.Link), nil
+	items, identitySkipped := itemsFromFeed(src, feed)
+	return items, siteLink(src.URL, feed.Link), identitySkipped, nil
 }
 
 // ParseFeed parses one feed document the way a fetch does, so a built-in
@@ -157,34 +174,45 @@ func ParseFeed(src Source, r io.Reader) ([]Item, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return itemsFromFeed(src, feed), siteLink(src.URL, feed.Link), nil
+	items, _ := itemsFromFeed(src, feed)
+	return items, siteLink(src.URL, feed.Link), nil
 }
 
 // itemsFromFeed builds the stored items for one parsed feed.
-func itemsFromFeed(src Source, feed *gofeed.Feed) []Item {
+func itemsFromFeed(src Source, feed *gofeed.Feed) ([]Item, int) {
 	items := make([]Item, 0, len(feed.Items))
+	identitySkipped := 0
 	for _, it := range feed.Items {
-		var published time.Time
-		if it.PublishedParsed != nil {
-			published = *it.PublishedParsed
-		} else if it.UpdatedParsed != nil {
-			published = *it.UpdatedParsed
-		}
+		published := selectedIdentityTime(it.PublishedParsed, it.UpdatedParsed)
+		dateKind := identityDateKind(it.PublishedParsed, it.UpdatedParsed)
 		summary := it.Description
 		if summary == "" {
 			summary = it.Content
 		}
-		items = append(items, Item{
-			ID:        makeID(it.GUID, it.Link),
+		item := Item{
+			GUID:      it.GUID,
+			FeedID:    src.ID,
 			Source:    src.Name,
 			Title:     CollapseWhitespace(it.Title),
 			Link:      it.Link,
 			Summary:   cleanSummary(summary),
 			Published: published,
+			DateKind:  dateKind,
 			Tags:      src.Tags,
-		})
+		}
+		if hasFeedIdentity(it.GUID, it.Link) {
+			item.ID = makeID(it.GUID, it.Link)
+		} else {
+			var ok bool
+			item.ID, ok = makeFallbackID(src.ID, item.Title, item.Summary, dateKind, published)
+			if !ok {
+				identitySkipped++
+				continue
+			}
+		}
+		items = append(items, item)
 	}
-	return items
+	return items, identitySkipped
 }
 
 // siteLink resolves a channel link against the feed's address and keeps it only
