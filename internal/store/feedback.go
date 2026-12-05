@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	// maxFeedbackExclusionLinks keeps the NOT IN list under SQLite's default
-	// bound parameter limit, matching the chunk size used for other link lists.
-	maxFeedbackExclusionLinks = linkChunkSize
+	// maxFeedbackExclusionValues bounds each identity namespace. Three
+	// namespaces plus the fixed query parameters stay below SQLite's default
+	// 999-variable limit even when every list is full.
+	maxFeedbackExclusionValues = 300
 	// maxFeedbackScan bounds the fallback query used when an operation has more
 	// candidates than fit in one NOT IN list. It examines the newest rated rows
 	// in a single query, so adaptive feedback can still deactivate only when
@@ -41,28 +42,26 @@ func (s *Store) CountExplicitFeedback(ctx context.Context) (int, error) {
 // first-seen date is used when publication date is absent. Intermediate and
 // missing ratings are excluded. Item ID makes equal dates deterministic.
 func (s *Store) RecentFeedback(ctx context.Context) ([]feedback.Example, error) {
-	return s.RecentFeedbackExcluding(ctx, nil)
+	return s.RecentFeedbackExcluding(ctx, ItemIdentityExclusion{})
 }
 
-// RecentFeedbackExcluding is RecentFeedback with excludedLinks removed before
-// the per-polarity limit, so an older eligible rating can take a slot occupied
-// by an article in the current ingest or rescore. Links identify the rows here
-// because link is the store's canonical unique key and survives a feed changing
-// an article's derived ID. The SQL exclusion list is bounded; when it is
-// truncated, the store rescans the newest maxFeedbackScan rated rows and filters
-// candidates in memory, so no candidate is ever returned as its own example.
+// RecentFeedbackExcluding is RecentFeedback with the supplied item IDs, raw
+// GUIDs, and nonempty links removed before the per-polarity limit. The SQL
+// exclusion lists are bounded; when one is truncated, the store rescans the
+// newest maxFeedbackScan rated rows and filters candidates in memory, so no
+// candidate is ever returned as its own example.
 func (s *Store) RecentFeedbackExcluding(
 	ctx context.Context,
-	excludedLinks []string,
+	excluded ItemIdentityExclusion,
 ) ([]feedback.Example, error) {
-	all := uniqueLinks(excludedLinks)
-	sqlExcluded := all
-	if len(sqlExcluded) > maxFeedbackExclusionLinks {
-		sqlExcluded = sqlExcluded[:maxFeedbackExclusionLinks]
-	}
+	all := normalizeIdentityExclusion(excluded)
+	sqlExcluded := boundedIdentityExclusion(all)
+	oversized := len(all.IDs) > len(sqlExcluded.IDs) ||
+		len(all.GUIDs) > len(sqlExcluded.GUIDs) ||
+		len(all.Links) > len(sqlExcluded.Links)
 	examples := make([]feedback.Example, 0, 2*feedback.MaxExamples)
 	for _, score := range []int{10, 0} {
-		selected, err := s.recentFeedbackForScore(ctx, score, sqlExcluded, all)
+		selected, err := s.recentFeedbackForScore(ctx, score, sqlExcluded, all, oversized)
 		if err != nil {
 			return nil, err
 		}
@@ -74,14 +73,15 @@ func (s *Store) RecentFeedbackExcluding(
 func (s *Store) recentFeedbackForScore(
 	ctx context.Context,
 	score int,
-	sqlExcluded []string,
-	allExcluded []string,
+	sqlExcluded ItemIdentityExclusion,
+	allExcluded ItemIdentityExclusion,
+	oversized bool,
 ) ([]feedback.Example, error) {
 	examples, err := s.queryFeedback(ctx, score, sqlExcluded, feedback.MaxExamples)
 	if err != nil {
 		return nil, err
 	}
-	if len(allExcluded) <= len(sqlExcluded) {
+	if !oversized {
 		return examples, nil
 	}
 	// Candidates beyond the bounded NOT IN list can occupy the query's limit
@@ -91,7 +91,7 @@ func (s *Store) recentFeedbackForScore(
 	if len(usable) == feedback.MaxExamples {
 		return usable, nil
 	}
-	scanned, err := s.queryFeedback(ctx, score, nil, maxFeedbackScan)
+	scanned, err := s.queryFeedback(ctx, score, ItemIdentityExclusion{}, maxFeedbackScan)
 	if err != nil {
 		return nil, err
 	}
@@ -101,23 +101,31 @@ func (s *Store) recentFeedbackForScore(
 func (s *Store) queryFeedback(
 	ctx context.Context,
 	score int,
-	excludedLinks []string,
+	excluded ItemIdentityExclusion,
 	limit int,
 ) ([]feedback.Example, error) {
-	query := `SELECT id, title, source, link, COALESCE(summary, ''),
+	query := `SELECT id, guid, title, source, link, COALESCE(summary, ''),
 		user_score, user_note, published_at, created_at
 		FROM items
 		WHERE user_score = ?`
 	noDemo, demoArgs := demoExclusion("")
 	query += ` AND ` + noDemo
 	args := append([]any{score}, demoArgs...)
-	if len(excludedLinks) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(excludedLinks)), ",")
-		query += ` AND link NOT IN (` + placeholders + `)`
-		for _, link := range excludedLinks {
-			args = append(args, link)
+	appendExclusion := func(column string, values []string, nullSafe bool) {
+		if len(values) == 0 {
+			return
 		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(values)), ",")
+		predicate := column + ` NOT IN (` + placeholders + `)`
+		if nullSafe {
+			predicate = `(` + column + ` IS NULL OR ` + predicate + `)`
+		}
+		query += ` AND ` + predicate
+		args = append(args, stringsToAny(values)...)
 	}
+	appendExclusion("id", excluded.IDs, false)
+	appendExclusion("guid", excluded.GUIDs, true)
+	appendExclusion("link", excluded.Links, true)
 	query += ` ORDER BY ` + itemDate + ` DESC, id ASC LIMIT ?`
 	args = append(args, limit)
 
@@ -134,12 +142,15 @@ func (s *Store) queryFeedback(
 			userScore   int
 			userNote    sql.NullString
 			publishedAt sql.NullTime
+			guid        sql.NullString
+			link        sql.NullString
 		)
 		if err := rows.Scan(
 			&example.ItemID,
+			&guid,
 			&example.Title,
 			&example.Source,
-			&example.Link,
+			&link,
 			&example.Summary,
 			&userScore,
 			&userNote,
@@ -147,6 +158,12 @@ func (s *Store) queryFeedback(
 			&example.FirstSeenAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan recent feedback with score %d: %w", score, err)
+		}
+		if guid.Valid {
+			example.GUID = guid.String
+		}
+		if link.Valid {
+			example.Link = link.String
 		}
 		example.UserScore = userScore
 		example.PublishedAt = utcTimePtr(publishedAt)
@@ -165,16 +182,25 @@ func (s *Store) queryFeedback(
 
 // filterExcluded drops candidates and duplicate IDs from an ordered scan and
 // keeps the newest MaxExamples. Ordering comes from queryFeedback.
-func filterExcluded(examples []feedback.Example, excludedLinks []string) []feedback.Example {
-	excluded := make(map[string]struct{}, len(excludedLinks))
-	for _, link := range excludedLinks {
-		excluded[link] = struct{}{}
-	}
+func filterExcluded(examples []feedback.Example, excluded ItemIdentityExclusion) []feedback.Example {
+	excludedIDs := identityKeySet(excluded.IDs)
+	excludedGUIDs := identityKeySet(excluded.GUIDs)
+	excludedLinks := identityKeySet(excluded.Links)
 	out := make([]feedback.Example, 0, feedback.MaxExamples)
 	seen := make(map[string]struct{}, feedback.MaxExamples)
 	for _, example := range examples {
-		if _, skip := excluded[example.Link]; skip {
+		if _, skip := excludedIDs[example.ItemID]; skip {
 			continue
+		}
+		if example.GUID != "" {
+			if _, skip := excludedGUIDs[example.GUID]; skip {
+				continue
+			}
+		}
+		if example.Link != "" {
+			if _, skip := excludedLinks[example.Link]; skip {
+				continue
+			}
 		}
 		if _, duplicate := seen[example.ItemID]; duplicate {
 			continue
@@ -188,21 +214,34 @@ func filterExcluded(examples []feedback.Example, excludedLinks []string) []feedb
 	return out
 }
 
-func uniqueLinks(links []string) []string {
-	if len(links) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(links))
-	out := make([]string, 0, len(links))
-	for _, link := range links {
-		if link == "" {
-			continue
+func identityKeySet(values []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if value != "" {
+			out[value] = struct{}{}
 		}
-		if _, ok := seen[link]; ok {
-			continue
-		}
-		seen[link] = struct{}{}
-		out = append(out, link)
 	}
 	return out
+}
+
+func normalizeIdentityExclusion(excluded ItemIdentityExclusion) ItemIdentityExclusion {
+	return ItemIdentityExclusion{
+		IDs:   uniqueStrings(excluded.IDs),
+		GUIDs: uniqueStrings(excluded.GUIDs),
+		Links: uniqueStrings(excluded.Links),
+	}
+}
+
+func boundedIdentityExclusion(excluded ItemIdentityExclusion) ItemIdentityExclusion {
+	bound := func(values []string) []string {
+		if len(values) > maxFeedbackExclusionValues {
+			return values[:maxFeedbackExclusionValues]
+		}
+		return values
+	}
+	return ItemIdentityExclusion{
+		IDs:   bound(excluded.IDs),
+		GUIDs: bound(excluded.GUIDs),
+		Links: bound(excluded.Links),
+	}
 }

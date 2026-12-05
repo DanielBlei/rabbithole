@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -140,9 +141,9 @@ func TestRecentFeedbackExcludingSkipsNewestBeforeLimit(t *testing.T) {
 
 	// Exclude the five newest ratings, which the old query would have fetched
 	// and then discarded, leaving no feedback at all.
-	var excluded []string
+	var excluded ItemIdentityExclusion
 	for _, item := range items[3:] {
-		excluded = append(excluded, item.Link)
+		excluded.Links = append(excluded.Links, item.Link)
 	}
 	got, err := db.RecentFeedbackExcluding(ctx, excluded)
 	if err != nil {
@@ -154,6 +155,53 @@ func TestRecentFeedbackExcludingSkipsNewestBeforeLimit(t *testing.T) {
 	}
 	if !selected.Active() {
 		t.Errorf("selection = %+v, want active after backfilling older ratings", selected)
+	}
+}
+
+func TestRecentFeedbackExcludingMatchesAnyIdentityKey(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, time.November, 5, 12, 0, 0, 0, time.UTC)
+	items := []feeds.Item{
+		{ID: "id-only", Source: "Source", Title: "ID only", Published: now},
+		{ID: "guid-row", GUID: "urn:guid", Source: "Source", Title: "GUID only", Published: now},
+		{ID: "link-row", Link: "https://example.test/link", Source: "Source", Title: "Link only", Published: now},
+		{ID: "null-identity", Source: "Source", Title: "No GUID or link", Published: now},
+	}
+	if err := db.Record(ctx, items, nil, now); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	for _, item := range items {
+		rating := 10
+		if err := db.UpdateUserStateByID(ctx, item.ID, UserPatch{UserScore: &rating}); err != nil {
+			t.Fatalf("rate %s: %v", item.ID, err)
+		}
+	}
+
+	tests := []struct {
+		name     string
+		excluded ItemIdentityExclusion
+		missing  string
+	}{
+		{name: "id only", excluded: ItemIdentityExclusion{IDs: []string{"id-only"}}, missing: "id-only"},
+		{name: "guid only", excluded: ItemIdentityExclusion{GUIDs: []string{"urn:guid"}}, missing: "guid-row"},
+		{name: "link only", excluded: ItemIdentityExclusion{Links: []string{"https://example.test/link"}}, missing: "link-row"},
+		{name: "empty", excluded: ItemIdentityExclusion{}, missing: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := db.RecentFeedbackExcluding(ctx, test.excluded)
+			if err != nil {
+				t.Fatalf("RecentFeedbackExcluding: %v", err)
+			}
+			ids := feedbackIDs(feedback.Select(got).Positive)
+			if test.missing != "" && slices.Contains(ids, test.missing) {
+				t.Fatalf("excluded item %s remained in %v", test.missing, ids)
+			}
+			if test.name == "empty" && !slices.Contains(ids, "null-identity") {
+				t.Fatalf("link-less unrated identity was hidden: %v", ids)
+			}
+		})
 	}
 }
 
@@ -182,14 +230,14 @@ func TestRecentFeedbackExcludingBackfillsBeyondExclusionCap(t *testing.T) {
 	// Fill the bounded SQL exclusion list so the five newest ratings fall past
 	// it. They are still candidates, so the fallback scan must skip them and
 	// backfill the three older ratings.
-	excluded := make([]string, 0, maxFeedbackExclusionLinks+6)
-	for i := 0; i < maxFeedbackExclusionLinks; i++ {
-		excluded = append(excluded, "https://filler.test/"+strconv.Itoa(i))
+	excluded := ItemIdentityExclusion{Links: make([]string, 0, maxFeedbackExclusionValues+6)}
+	for i := 0; i < maxFeedbackExclusionValues; i++ {
+		excluded.Links = append(excluded.Links, "https://filler.test/"+strconv.Itoa(i))
 	}
 	for i := 4; i <= 8; i++ {
-		excluded = append(excluded, "https://example.test/r"+strconv.Itoa(i))
+		excluded.Links = append(excluded.Links, "https://example.test/r"+strconv.Itoa(i))
 	}
-	excluded = append(excluded, "", excluded[0])
+	excluded.Links = append(excluded.Links, "", excluded.Links[0])
 
 	got, err := db.RecentFeedbackExcluding(ctx, excluded)
 	if err != nil {
@@ -204,14 +252,61 @@ func TestRecentFeedbackExcludingBackfillsBeyondExclusionCap(t *testing.T) {
 	}
 }
 
-func TestUniqueLinks(t *testing.T) {
+func TestFilterExcludedHandlesOversizedIdentityLists(t *testing.T) {
+	fillers := func(namespace string) []string {
+		values := make([]string, 0, maxFeedbackExclusionValues+5)
+		for i := 0; i < maxFeedbackExclusionValues; i++ {
+			values = append(values, namespace+"-filler-"+strconv.Itoa(i))
+		}
+		return values
+	}
+	examples := []feedback.Example{
+		{ItemID: "id-target", UserScore: 10},
+		{ItemID: "guid-target", GUID: "guid-value", UserScore: 10},
+		{ItemID: "link-target", Link: "https://x.test/target", UserScore: 10},
+		{ItemID: "kept", UserScore: 10},
+	}
+	excluded := ItemIdentityExclusion{
+		IDs:   append(fillers("id"), "id-target"),
+		GUIDs: append(fillers("guid"), "guid-value"),
+		Links: append(fillers("link"), "https://x.test/target"),
+	}
+
+	got := filterExcluded(examples, excluded)
+	if len(got) != 1 || got[0].ItemID != "kept" {
+		t.Fatalf("filtered examples = %+v, want only kept", got)
+	}
+}
+
+func TestQueryFeedbackFullBoundedExclusionStaysWithinParameterLimit(t *testing.T) {
+	db := openTestStore(t)
+	values := func(namespace string) []string {
+		out := make([]string, maxFeedbackExclusionValues)
+		for i := range out {
+			out[i] = namespace + ":" + strconv.Itoa(i)
+		}
+		return out
+	}
+	excluded := ItemIdentityExclusion{
+		IDs:   values("id"),
+		GUIDs: values("guid"),
+		Links: values("link"),
+	}
+	if _, err := db.queryFeedback(
+		context.Background(), 10, excluded, feedback.MaxExamples,
+	); err != nil {
+		t.Fatalf("queryFeedback with full bounded exclusion: %v", err)
+	}
+}
+
+func TestNormalizeIdentityExclusion(t *testing.T) {
 	links := []string{"", "https://example.test/first", "https://example.test/first"}
-	for i := 0; i < maxFeedbackExclusionLinks+20; i++ {
+	for i := 0; i < maxFeedbackExclusionValues+20; i++ {
 		links = append(links, "https://example.test/"+strconv.Itoa(i))
 	}
-	got := uniqueLinks(links)
-	if want := maxFeedbackExclusionLinks + 21; len(got) != want {
-		t.Fatalf("uniqueLinks returned %d links, want %d", len(got), want)
+	got := normalizeIdentityExclusion(ItemIdentityExclusion{Links: links}).Links
+	if want := maxFeedbackExclusionValues + 21; len(got) != want {
+		t.Fatalf("normalized links = %d, want %d", len(got), want)
 	}
 	if got[0] != "https://example.test/first" {
 		t.Errorf("first link = %q, want the first non-empty unique link", got[0])
@@ -219,7 +314,7 @@ func TestUniqueLinks(t *testing.T) {
 	seen := make(map[string]bool, len(got))
 	for _, link := range got {
 		if link == "" || seen[link] {
-			t.Errorf("bounded links contain empty or duplicate %q", link)
+			t.Errorf("normalized links contain empty or duplicate %q", link)
 		}
 		seen[link] = true
 	}
