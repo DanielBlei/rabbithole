@@ -627,12 +627,10 @@ func TestRunDuplicateGUIDScoresFirstFeedOnce(t *testing.T) {
 	}
 }
 
-// N-1 (CDR-52): a record failure on a middle feed leaves an earlier feed's
-// committed rows intact and does not stop a later feed from being recorded. A
-// row already owning the middle feed's Item.ID under a different link makes its
-// insert fail on the items.id primary key — the same store-level collision a
-// duplicate GUID produced before the pre-pass claimed IDs.
-func TestRunRecordFailureIsolatesFeeds(t *testing.T) {
+// A stable GUID identifies one canonical row even when another feed publishes
+// it under a different link. The pre-existing unscored row receives its score
+// and the new link without blocking independent feeds on either side.
+func TestRunResolvesSharedGUIDAcrossFeeds(t *testing.T) {
 	const guid = "urn:uuid:5d2a9c31-7b6e-4f0a-8c1d-2e3f4a5b6c7d"
 	warmCfg := testConfig(t,
 		config.Feed{Name: "Warm", URL: serveRSS(t, feedRSSWithGUID("Warm", guid, "https://x.test/warm"))},
@@ -654,7 +652,7 @@ func TestRunRecordFailureIsolatesFeeds(t *testing.T) {
 			Name: "Earlier",
 			URL:  serveRSS(t, feedRSSWithGUID("Earlier", "urn:uuid:earlier", "https://x.test/earlier")),
 		},
-		config.Feed{Name: "Failing", URL: serveRSS(t, feedRSSWithGUID("Failing", guid, "https://x.test/failing"))},
+		config.Feed{Name: "Shared", URL: serveRSS(t, feedRSSWithGUID("Shared", guid, "https://x.test/shared"))},
 		config.Feed{
 			Name: "Later",
 			URL:  serveRSS(t, feedRSSWithGUID("Later", "urn:uuid:later", "https://x.test/later")),
@@ -670,37 +668,38 @@ func TestRunRecordFailureIsolatesFeeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if out.Scored != 2 || out.Failed != 0 {
-		t.Errorf("Scored/Failed = %d/%d, want 2/0 (the two feeds that recorded)", out.Scored, out.Failed)
+	if out.Scored != 3 || out.Failed != 0 {
+		t.Errorf("Scored/Failed = %d/%d, want 3/0", out.Scored, out.Failed)
 	}
-	if len(out.Results) != 2 {
-		t.Errorf("Results = %d, want 2", len(out.Results))
+	if len(out.Results) != 3 {
+		t.Errorf("Results = %d, want 3", len(out.Results))
 	}
 
 	warns := linesWith(lines, "recording feed failed, skipping")
-	if len(warns) != 1 || warns[0]["feed"] != "Failing" {
-		t.Fatalf("record failure warnings = %v, want exactly one for Failing", warns)
+	if len(warns) != 0 {
+		t.Fatalf("record failure warnings = %v, want none", warns)
 	}
 	recorded := map[string]bool{}
 	for _, line := range linesWith(lines, "ingested to db") {
 		recorded[line["feed"].(string)] = true
 	}
-	if !recorded["Earlier"] || !recorded["Later"] {
-		t.Errorf("feed completion lines = %v, want Earlier and Later committed", recorded)
-	}
-	if recorded["Failing"] {
-		t.Errorf("failing feed logged a successful ingest: %v", recorded)
+	if !recorded["Earlier"] || !recorded["Shared"] || !recorded["Later"] {
+		t.Errorf("feed completion lines = %v, want all three feeds committed", recorded)
 	}
 
 	counts := sourceCounts(t, db)
-	if counts["Earlier"] != 1 || counts["Later"] != 1 {
-		t.Errorf("source counts = %v, want Earlier:1 Later:1", counts)
+	if counts["Earlier"] != 1 || counts["Warm"] != 1 || counts["Later"] != 1 {
+		t.Errorf("source counts = %v, want Earlier:1 Warm:1 Later:1", counts)
 	}
-	if counts["Failing"] != 0 {
-		t.Errorf("failing feed rows = %d, want 0 (its transaction rolled back)", counts["Failing"])
+	if counts["Shared"] != 0 {
+		t.Errorf("shared feed rows = %d, want the existing canonical row to retain its source", counts["Shared"])
 	}
-	if _, err := db.Get(t.Context(), "https://x.test/failing"); !errors.Is(err, store.ErrItemNotFound) {
-		t.Errorf("Get(failing link) error = %v, want ErrItemNotFound", err)
+	row, err := db.Get(t.Context(), "https://x.test/shared")
+	if err != nil {
+		t.Fatalf("Get(shared link): %v", err)
+	}
+	if row.ID != colliding.ID || row.Link != "https://x.test/shared" {
+		t.Fatalf("shared row = %s %q, want canonical %s with updated link", row.ID, row.Link, colliding.ID)
 	}
 }
 

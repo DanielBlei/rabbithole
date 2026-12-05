@@ -154,7 +154,7 @@ func TestLoadScoringContextExcludesCandidates(t *testing.T) {
 	}
 	got := map[string]bool{}
 	for _, example := range append(scoringContext.Feedback.Positive, scoringContext.Feedback.Negative...) {
-		if _, skip := excluded[example.ItemID]; skip {
+		if _, skip := excluded["id:"+example.ItemID]; skip {
 			t.Errorf("candidate %s remained in feedback", example.ItemID)
 		}
 		got[example.ItemID] = true
@@ -162,6 +162,39 @@ func TestLoadScoringContextExcludesCandidates(t *testing.T) {
 	for _, id := range []string{"p3", "n2", "n3"} {
 		if !got[id] {
 			t.Errorf("non-candidate feedback %s missing from selection", id)
+		}
+	}
+}
+
+func TestLoadScoringContextExcludesLinklessCandidateByID(t *testing.T) {
+	db := openFeedbackStore(t)
+	items := []feeds.Item{
+		{ID: "self", Source: "Systems", Title: "Rated candidate", Summary: "link-less"},
+		{ID: "p2", Source: "Systems", Title: "Second", Summary: "link-less"},
+		{ID: "p3", Source: "Systems", Title: "Third", Summary: "link-less"},
+		{ID: "p4", Source: "Systems", Title: "Fourth", Summary: "link-less"},
+		{ID: "p5", Source: "Systems", Title: "Fifth", Summary: "link-less"},
+		{ID: "p6", Source: "Systems", Title: "Sixth", Summary: "link-less"},
+	}
+	seedRatedItems(t, db, items, map[string]int{
+		"self": 10, "p2": 10, "p3": 10, "p4": 10, "p5": 10, "p6": 10,
+	})
+
+	scoringContext, err := loadScoringContext(
+		t.Context(), db, testProfile("profile"), items[:1], true,
+	)
+	if err != nil {
+		t.Fatalf("loadScoringContext: %v", err)
+	}
+	if !scoringContext.Feedback.Active() {
+		t.Fatalf("feedback = %+v, want active after excluding only the candidate", scoringContext.Feedback)
+	}
+	if len(scoringContext.Feedback.Positive) != feedback.MaxExamples {
+		t.Fatalf("positive examples = %d, want %d", len(scoringContext.Feedback.Positive), feedback.MaxExamples)
+	}
+	for _, example := range scoringContext.Feedback.Positive {
+		if example.ItemID == "self" {
+			t.Fatalf("link-less candidate appeared as its own feedback example: %+v", example)
 		}
 	}
 }
@@ -523,7 +556,7 @@ func TestRescoreKeepsFeedbackThatIsNotACandidate(t *testing.T) {
 	}
 	excluded := candidateKeys(candidates)
 	for _, example := range append(selection.Positive, selection.Negative...) {
-		if _, skip := excluded[example.ItemID]; skip {
+		if _, skip := excluded["id:"+example.ItemID]; skip {
 			t.Errorf("candidate %s remained in feedback", example.ItemID)
 		}
 	}
