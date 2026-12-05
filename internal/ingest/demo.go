@@ -38,7 +38,7 @@ const demoReason = "Demo item from the guided tour: scored 10 by design (no mode
 // a real fetch and stamps the item as published now.
 func fetchDemo() feeds.Result {
 	start := time.Now()
-	src := feeds.Source{Name: demoFeed.Name, Tags: demoFeed.Tags}
+	src := feeds.Source{ID: demoFeed.ID, Name: demoFeed.Name, Tags: demoFeed.Tags}
 	res := feeds.Result{Source: src, At: start}
 	items, site, err := feeds.ParseFeed(src, bytes.NewReader(demoFeedXML))
 	if err != nil {

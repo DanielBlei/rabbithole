@@ -190,6 +190,32 @@ func TestMakeIDStable(t *testing.T) {
 	}
 }
 
+func TestParseFeedLinkLessItemsGetDistinctFallbackIDs(t *testing.T) {
+	const rss = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Linkless</title>
+<item><title>One</title><description>first</description></item>
+<item><title>Two</title><description>second</description></item>
+<item><title>Three</title><description>third</description></item>
+</channel></rss>`
+	items, _, err := ParseFeed(Source{ID: "feed-1", Name: "Linkless"}, strings.NewReader(rss))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.ID == "" || item.ID == makeID("", "") {
+			t.Fatalf("item %q has non-fallback identity %q", item.Title, item.ID)
+		}
+		if seen[item.ID] {
+			t.Fatalf("duplicate fallback ID for %q", item.Title)
+		}
+		seen[item.ID] = true
+	}
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want 3", len(items))
+	}
+}
+
 // ParseFeed builds the same items, in the same way, as a fetch of the document.
 func TestParseFeedMatchesFetchOne(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -199,7 +225,7 @@ func TestParseFeedMatchesFetchOne(t *testing.T) {
 	defer srv.Close()
 
 	src := Source{Name: "Test", URL: srv.URL, Tags: []string{"a"}}
-	want, wantSite, err := fetchOne(context.Background(), newParser(srv.Client(), MaxFeedBytes), src)
+	want, wantSite, _, err := fetchOne(context.Background(), newParser(srv.Client(), MaxFeedBytes), src)
 	if err != nil {
 		t.Fatalf("fetchOne: %v", err)
 	}

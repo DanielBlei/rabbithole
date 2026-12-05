@@ -48,7 +48,7 @@ func dispatchFetch(ctx context.Context, client *http.Client, active []config.Res
 		sources := make([]feeds.Source, len(idxs))
 		for j, idx := range idxs {
 			f := active[idx]
-			sources[j] = feeds.Source{Name: f.Name, URL: f.URL, Tags: f.Tags}
+			sources[j] = feeds.Source{ID: f.ID, Name: f.Name, URL: f.URL, Tags: f.Tags}
 		}
 
 		fetch, ok := fetchers[t]
