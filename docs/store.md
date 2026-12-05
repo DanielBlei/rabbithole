@@ -236,10 +236,13 @@ The core table: one row per article ever seen, whether or not it was scored.
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | TEXT PK | Derived from the feed's entry id |
+| `id` | TEXT PK | Immutable canonical item identity |
 | `source` | TEXT | The feed's `name` at the time of ingest |
 | `title` | TEXT | |
-| `link` | TEXT UNIQUE | **The real identity.** Upserts and link dedup key on this |
+| `link` | TEXT NULL UNIQUE | Exact article URL; NULL means the feed supplied none |
+| `guid` | TEXT NULL UNIQUE | Raw RSS/Atom GUID; NULL means the feed supplied none |
+| `feed_id` | TEXT | Stable configured feed ID used by fallback identities |
+| `identity_kind` | TEXT NOT NULL DEFAULT '' | `guid`, `link`, `fallback`, or a legacy classification |
 | `summary` | TEXT | Feed-provided summary, sent to the model |
 | `published_at` | TIMESTAMP | From the feed; NULL when it publishes no date |
 | `created_at` | TIMESTAMP | When this row was first written; stands in for `published_at` when the feed gives none |
@@ -260,7 +263,24 @@ The core table: one row per article ever seen, whether or not it was scored.
 | `bookmarked` | BOOLEAN | |
 | `tags` | TEXT | The source feed's tags, comma-joined; NULL when it has none |
 
-Indexes: `digested_on`, `created_at`, `bookmarked`.
+Indexes: `digested_on`, `created_at`, `source + created_at`, the effective-date expression,
+`bookmarked`, and `feed_id`.
+
+**Item identity.** Persisted `id` values are immutable. A nonempty raw GUID remains globally
+unique and a nonempty exact link remains globally unique. Historical GUID-derived and
+link-derived IDs are preserved. GUID-less and link-less entries use a deterministic
+feed-scoped fingerprint over the stable feed ID, normalized title, date kind and value, and
+normalized summary. If title, date, or summary changes, that fallback changes too; RabbitHole
+does not merge the old and new fallback identities. Entries with no usable identity material
+are skipped and counted rather than collapsed into the empty-string hash. Missing links and
+GUIDs are stored as NULL and exposed through the existing APIs as empty strings.
+
+Incoming identities are resolved by canonical ID, raw GUID, and nonempty link before scoring.
+Multiple incoming entries that resolve to one canonical row are scored at most once. An
+already-scored row can still receive conservative identity metadata updates without another
+model call: RabbitHole backfills a missing GUID, link, or feed ID, and updates a changed link
+when it is unowned. It never erases an established GUID or link because a later feed payload
+omits it, and it rejects an incoming item that unambiguously matches two different rows.
 
 **Ownership.** The columns split in two, and the split is enforced by the write paths rather
 than by the schema:
@@ -272,9 +292,12 @@ than by the schema:
 - **User-owned**: `status`, `user_score`, `user_note`, `bookmarked`. Only `UpdateUserState`
   writes these, and it is the single mutation path shared by the CLI and the HTTP handlers.
 
-`Record`'s upsert touches only the model-owned columns and is guarded by
-`WHERE excluded.llm_score IS NOT NULL`, so a re-ingest can never blank a real score with
-NULL, and re-seeing an article never resets your own state on it.
+`Record` inserts a new row or resolves an existing row inside one write transaction. It adds a
+score only when the resolved row is unscored; ordinary ingest never replaces an existing score
+or its provenance. A true no-op performs no item-row update and does not change `updated_at`.
+Re-seeing an article never resets user state, and metadata-only updates preserve bookmarks,
+ratings, notes, status, scores, provenance, classifications, Decision Briefs, story references,
+and briefing references.
 
 Profile provenance is historical metadata, not a live join. Renaming, editing, switching or
 deleting a local profile does not rewrite scores already produced with it. The hash
@@ -705,6 +728,27 @@ was never version 3, so its upgrade for that version is a refusal naming the num
 Schema version 5 adds the three nullable `llm_feedback_*` provenance columns on `items`. SQLite
 upgrades a version 4 database in place in one transaction; Postgres, which started at version 4,
 adds the same columns and updates its `schema_version` row. Both engines carry the same number.
+
+Schema version 6 adds item identity metadata, makes `link` nullable, and enforces uniqueness
+for nonempty GUIDs and links. SQLite rebuilds the `items` table transactionally because its
+inline `NOT NULL UNIQUE` definition cannot be relaxed in place. The migration preserves every
+supported column, index, trigger, canonical ID, and dependent row; converts historical empty
+links to NULL; validates foreign keys and integrity before committing; and stamps version 6
+only after validation succeeds. Postgres adds the new columns, drops `link NOT NULL`, converts
+empty links to NULL, and adds the checks, GUID uniqueness, and feed index transactionally.
+
+Stop every RabbitHole process before upgrading a SQLite store. The migration uses the SQLite
+write lock, but WAL readers can retain an older snapshot while it commits. Before upgrading,
+make a file-level backup while the application is stopped, for example:
+
+```sh
+cp rabbithole.db rabbithole.db.pre-v6.bak
+```
+
+RabbitHole does not create this backup automatically. If migration validation fails, the
+transaction rolls back and the database remains at version 5; fix the reported integrity issue
+and reopen the database to retry. Previously collapsed historical link-less entries are not
+recovered or merged automatically.
 
 The freshness check asks after a table the application owns rather than after the version
 record, so a Postgres database holding these tables but no version row is refused instead of
