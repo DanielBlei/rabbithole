@@ -709,11 +709,11 @@ func (s *Store) EligibleClassificationItems(
 		return nil, fmt.Errorf("classifier version must be positive, got %d", version)
 	}
 	noDemo, demoArgs := demoExclusion("i.")
-	q := `SELECT i.id, i.source, i.title, i.link,
+	q := `SELECT i.id, i.source, i.title, COALESCE(i.link, ''),
 			COALESCE(i.summary, ''), i.published_at, COALESCE(i.tags, '')
 		FROM items i LEFT JOIN item_classification c ON c.item_id = i.id
 		WHERE i.llm_score IS NOT NULL
-			AND trim(i.id) <> '' AND trim(i.source) <> '' AND trim(i.title) <> '' AND trim(i.link) <> ''
+			AND trim(i.id) <> '' AND trim(i.source) <> '' AND trim(i.title) <> ''
 			AND ` + noDemo + `
 			AND (c.item_id IS NULL OR c.classifier_version <> ? OR c.status <> 'ok')`
 	args := append(demoArgs, version)
@@ -768,7 +768,6 @@ func classificationItemFilter(alias string) (string, []any) {
 		" AND trim(" + alias + ".id) <> ''" +
 		" AND trim(" + alias + ".source) <> ''" +
 		" AND trim(" + alias + ".title) <> ''" +
-		" AND trim(" + alias + ".link) <> ''" +
 		" AND " + noDemo, args
 }
 
@@ -957,7 +956,7 @@ func (s *Store) claimClassification(
 	}
 
 	// 4. Return exactly what this claim owns.
-	items, err := s.txQuery(ctx, tx, `SELECT i.id, i.source, i.title, i.link,
+	items, err := s.txQuery(ctx, tx, `SELECT i.id, i.source, i.title, COALESCE(i.link, ''),
 			COALESCE(i.summary, ''), i.published_at, COALESCE(i.tags, ''),
 			COALESCE(c.attempts, 0)
 		FROM items i JOIN item_classification c ON c.item_id = i.id

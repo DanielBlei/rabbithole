@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS items (
 	id               TEXT PRIMARY KEY,
 	source           TEXT NOT NULL,
 	title            TEXT NOT NULL,
-	link             TEXT NOT NULL UNIQUE,
+	link             TEXT UNIQUE,
 	summary          TEXT,
 	published_at     TIMESTAMP,
 	created_at       TIMESTAMP NOT NULL,
@@ -46,7 +46,12 @@ CREATE TABLE IF NOT EXISTS items (
 	user_score       INTEGER,
 	user_note        TEXT,
 	bookmarked       BOOLEAN NOT NULL DEFAULT 0,
-	tags             TEXT
+	tags             TEXT,
+	guid             TEXT UNIQUE,
+	feed_id          TEXT,
+	identity_kind    TEXT NOT NULL DEFAULT '',
+	CHECK (link IS NULL OR link <> ''),
+	CHECK (guid IS NULL OR guid <> '')
 );
 CREATE INDEX IF NOT EXISTS idx_items_digested ON items(digested_on);
 CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at);
@@ -54,6 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_items_source_created ON items(source, created_at)
 -- matches the itemDate expression the date filter and date sorts use.
 CREATE INDEX IF NOT EXISTS idx_items_date ON items(COALESCE(published_at, created_at));
 CREATE INDEX IF NOT EXISTS idx_items_bookmarked ON items(bookmarked);
+CREATE INDEX IF NOT EXISTS idx_items_feed_id ON items(feed_id);
 `
 
 // Postgres wants TIMESTAMPTZ over TIMESTAMP, a real FALSE for the boolean
@@ -63,7 +69,7 @@ CREATE TABLE IF NOT EXISTS items (
 	id               TEXT PRIMARY KEY,
 	source           TEXT NOT NULL,
 	title            TEXT NOT NULL,
-	link             TEXT NOT NULL UNIQUE,
+	link             TEXT UNIQUE,
 	summary          TEXT,
 	published_at     TIMESTAMPTZ,
 	created_at       TIMESTAMPTZ NOT NULL,
@@ -82,7 +88,12 @@ CREATE TABLE IF NOT EXISTS items (
 	user_score       INTEGER,
 	user_note        TEXT,
 	bookmarked       BOOLEAN NOT NULL DEFAULT FALSE,
-	tags             TEXT
+	tags             TEXT,
+	guid             TEXT UNIQUE,
+	feed_id          TEXT,
+	identity_kind    TEXT NOT NULL DEFAULT '',
+	CONSTRAINT items_link_not_empty CHECK (link IS NULL OR link <> ''),
+	CONSTRAINT items_guid_not_empty CHECK (guid IS NULL OR guid <> '')
 );
 CREATE INDEX IF NOT EXISTS idx_items_digested ON items(digested_on);
 CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at);
@@ -90,6 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_items_source_created ON items(source, created_at)
 -- matches the itemDate expression the date filter and date sorts use.
 CREATE INDEX IF NOT EXISTS idx_items_date ON items ((COALESCE(published_at, created_at)));
 CREATE INDEX IF NOT EXISTS idx_items_bookmarked ON items(bookmarked);
+CREATE INDEX IF NOT EXISTS idx_items_feed_id ON items(feed_id);
 `
 
 // schemaVersionPG records what SQLite keeps in PRAGMA user_version, which
@@ -104,11 +116,12 @@ CREATE TABLE IF NOT EXISTS schema_version (
 // schemaVersion stamps the database via PRAGMA user_version. Version 2 moved
 // configured feeds into SQLite; version 3 added feeds.type; version 4 added
 // interest profiles and profile score provenance; version 5 adds adaptive
-// feedback provenance. Versions 3 and 4 upgrade in place.
+// feedback provenance; version 6 adds item identity metadata and nullable links.
 const (
 	schemaVersionProfiles = 4
 	schemaVersionFeedback = 5
-	schemaVersion         = schemaVersionFeedback
+	schemaVersionIdentity = 6
+	schemaVersion         = schemaVersionIdentity
 )
 
 // Each engine's DDL is listed in its dialect: schemas() for a new database, and
@@ -164,6 +177,10 @@ var ErrSchemaVersion = errors.New("incompatible database schema")
 // message; callers can errors.Is against it to tell a caller error (e.g. an
 // HTTP 400) apart from an execution failure (HTTP 500).
 var ErrInvalidFilter = errors.New("invalid list filter")
+
+// ErrItemIdentityConflict reports that one incoming item matched more than one
+// existing canonical row, or that an identity value is owned by another row.
+var ErrItemIdentityConflict = errors.New("ambiguous item identity conflict")
 
 // dsnPragmas run on every pooled connection (modernc.org/sqlite applies each
 // _pragma at connection open), so per-connection settings hold across the pool.
@@ -303,6 +320,10 @@ func initSchema(ctx context.Context, db *sql.DB, d dialect, label string) error 
 				if err := d.migrateV4(ctx, db); err != nil {
 					return fmt.Errorf("migrate database %s from version 4 to 5: %w", label, err)
 				}
+			case 5:
+				if err := d.migrateV5(ctx, db); err != nil {
+					return fmt.Errorf("migrate database %s from version 5 to 6: %w", label, err)
+				}
 			default:
 				return fmt.Errorf("%w: %s is version %d, this build expects %d",
 					ErrSchemaVersion, label, version, schemaVersion)
@@ -426,93 +447,7 @@ type DigestEntry struct {
 // and it touches only the llm_* / digested_on / updated_at columns: a row's
 // id, created_at and user-owned status/user_score/user_note are preserved.
 func (s *Store) Record(ctx context.Context, all []feeds.Item, scored []DigestEntry, day time.Time) error {
-	byID := make(map[string]DigestEntry, len(scored))
-	for _, d := range scored {
-		byID[d.Item.ID] = d
-	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	const q = `INSERT INTO items
-		(id, source, title, link, summary, published_at, created_at, updated_at, llm_score, llm_score_reason, llm_score_model, llm_profile_id, llm_profile_name, llm_profile_hash, llm_feedback_positive, llm_feedback_negative, llm_feedback_hash, digested_on, tags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(link) DO UPDATE SET
-			llm_score        = excluded.llm_score,
-			llm_score_reason = excluded.llm_score_reason,
-			llm_score_model  = excluded.llm_score_model,
-			llm_profile_id   = excluded.llm_profile_id,
-			llm_profile_name = excluded.llm_profile_name,
-			llm_profile_hash = excluded.llm_profile_hash,
-			llm_feedback_positive = excluded.llm_feedback_positive,
-			llm_feedback_negative = excluded.llm_feedback_negative,
-			llm_feedback_hash = excluded.llm_feedback_hash,
-			digested_on      = COALESCE(excluded.digested_on, items.digested_on),
-			updated_at       = excluded.updated_at,
-			tags             = excluded.tags
-		WHERE excluded.llm_score IS NOT NULL`
-	stmt, err := s.prepareTx(ctx, tx, q)
-	if err != nil {
-		return fmt.Errorf("prepare insert: %w", err)
-	}
-	defer func() { _ = stmt.Close() }()
-
-	now := sqlTime(time.Now())
-	dayStr := day.Format("2006-01-02")
-	for _, it := range all {
-		var (
-			llmScore       any
-			llmScoreReason any
-			llmScoreModel  any
-			profileID      any
-			profileName    any
-			profileHash    any
-			feedbackPos    any
-			feedbackNeg    any
-			feedbackHash   any
-			digestDay      any
-		)
-		if d, ok := byID[it.ID]; ok {
-			llmScore = d.Score
-			llmScoreReason = d.Reason
-			if d.Model != "" {
-				llmScoreModel = d.Model
-			}
-			if d.ProfileID != "" {
-				profileID = d.ProfileID
-			}
-			if d.ProfileName != "" {
-				profileName = d.ProfileName
-			}
-			if d.ProfileHash != "" {
-				profileHash = d.ProfileHash
-			}
-			if d.FeedbackHash != "" {
-				feedbackPos = d.FeedbackPositive
-				feedbackNeg = d.FeedbackNegative
-				feedbackHash = d.FeedbackHash
-			}
-			if d.Digested {
-				digestDay = dayStr
-			}
-		}
-		publishedAt := sqlTimeOrNull(it.Published)
-		// A feed with no tags stores NULL rather than an empty string, so "untagged" is one value everywhere.
-		var tags any
-		if joined := strings.Join(it.Tags, ","); joined != "" {
-			tags = joined
-		}
-		if _, err := stmt.ExecContext(ctx, it.ID, it.Source, it.Title, it.Link,
-			it.Summary, publishedAt, now, now, llmScore, llmScoreReason, llmScoreModel,
-			profileID, profileName, profileHash, feedbackPos, feedbackNeg, feedbackHash,
-			digestDay, tags); err != nil {
-			return fmt.Errorf("insert item %s: %w", it.ID, err)
-		}
-	}
-	return s.commitWrite(ctx, tx)
+	return s.recordWithRetries(ctx, all, scored, day)
 }
 
 // UserPatch carries optional updates to an item's user-owned fields — as
@@ -679,6 +614,7 @@ type rowScanner interface {
 func scanItemRow(sc rowScanner) (ItemRow, error) {
 	var (
 		r            ItemRow
+		link         sql.NullString
 		llmScore     sql.NullInt64
 		llmReason    sql.NullString
 		llmModel     sql.NullString
@@ -693,11 +629,14 @@ func scanItemRow(sc rowScanner) (ItemRow, error) {
 		publishedAt  sql.NullTime
 		tags         sql.NullString
 	)
-	if err := sc.Scan(&r.ID, &r.Source, &r.Title, &r.Link, &r.Status,
+	if err := sc.Scan(&r.ID, &r.Source, &r.Title, &link, &r.Status,
 		&llmScore, &llmReason, &llmModel, &profileID, &profileName, &profileHash,
 		&feedbackPos, &feedbackNeg, &feedbackHash,
 		&userScore, &userNote, &publishedAt, &r.Bookmarked, &tags); err != nil {
 		return ItemRow{}, err
+	}
+	if link.Valid {
+		r.Link = link.String
 	}
 	if tags.Valid && tags.String != "" {
 		r.Tags = strings.Split(tags.String, ",")
