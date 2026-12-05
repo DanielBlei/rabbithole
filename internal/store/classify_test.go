@@ -926,7 +926,7 @@ func TestFeedbackExamplesExcludeDemo(t *testing.T) {
 		t.Fatalf("SetUserState: %v", err)
 	}
 
-	got, err := db.queryFeedback(ctx, score, nil, 10)
+	got, err := db.queryFeedback(ctx, score, ItemIdentityExclusion{}, 10)
 	if err != nil {
 		t.Fatalf("queryFeedback: %v", err)
 	}

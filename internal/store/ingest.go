@@ -97,7 +97,7 @@ const (
 // demoExclusion is the SQL condition (and its args) that drops the demo item
 // from a query over items, whose columns carry prefix (empty or "i.").
 func demoExclusion(prefix string) (string, []any) {
-	return prefix + "link <> ? AND COALESCE(" + prefix + "llm_score_model, '') <> ?",
+	return "(" + prefix + "link IS NULL OR " + prefix + "link <> ?) AND COALESCE(" + prefix + "llm_score_model, '') <> ?",
 		[]any{DemoItemLink, DemoItemModel}
 }
 

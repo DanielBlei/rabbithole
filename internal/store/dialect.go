@@ -70,6 +70,10 @@ type dialect interface {
 	// adaptive feedback provenance columns to items.
 	migrateV4(ctx context.Context, db *sql.DB) error
 
+	// migrateV5 upgrades a version 5 database in place to version 6 by adding
+	// item identity metadata and making absent links nullable.
+	migrateV5(ctx context.Context, db *sql.DB) error
+
 	// readVersion reads the stamped schema version, and stampVersion writes
 	// it. SQLite keeps it in PRAGMA user_version, which Postgres has no
 	// equivalent for, so the two record the same number in different places.
@@ -175,6 +179,10 @@ func (sqliteDialect) migrateV4(ctx context.Context, db *sql.DB) error {
 	})
 }
 
+func (sqliteDialect) migrateV5(ctx context.Context, db *sql.DB) error {
+	return migrateItemsV5SQLite(ctx, db)
+}
+
 // execMigration runs one upgrade's statements in a single transaction.
 func execMigration(ctx context.Context, db *sql.DB, stmts []string) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -221,6 +229,14 @@ func execAdditive(ctx context.Context, db *sql.DB, d dialect, t additive, fresh 
 // raw handle access belongs; the migration that needs it stays in its own file.
 func execRawTx(ctx context.Context, tx *sql.Tx, q string) (sql.Result, error) {
 	return tx.ExecContext(ctx, q)
+}
+
+func queryRawTx(ctx context.Context, tx *sql.Tx, q string, args ...any) (*sql.Rows, error) {
+	return tx.QueryContext(ctx, q, args...)
+}
+
+func queryRowRawTx(ctx context.Context, tx *sql.Tx, q string, args ...any) *sql.Row {
+	return tx.QueryRowContext(ctx, q, args...)
 }
 
 // uniqueViolation reads the column out of modernc's message, which reads
@@ -348,6 +364,27 @@ func (postgresDialect) migrateV4(ctx context.Context, db *sql.DB) error {
 		"ALTER TABLE items ADD COLUMN llm_feedback_negative INTEGER",
 		"ALTER TABLE items ADD COLUMN llm_feedback_hash TEXT",
 		fmt.Sprintf("UPDATE schema_version SET version = %d WHERE id = 1", schemaVersionFeedback),
+	})
+}
+
+func (postgresDialect) migrateV5(ctx context.Context, db *sql.DB) error {
+	return execMigration(ctx, db, []string{
+		`ALTER TABLE items ADD COLUMN guid TEXT`,
+		`ALTER TABLE items ADD COLUMN feed_id TEXT`,
+		`ALTER TABLE items ADD COLUMN identity_kind TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE items ALTER COLUMN link DROP NOT NULL`,
+		`UPDATE items SET link = NULL WHERE link = ''`,
+		`ALTER TABLE items ADD CONSTRAINT items_link_not_empty CHECK (link IS NULL OR link <> '')`,
+		`ALTER TABLE items ADD CONSTRAINT items_guid_not_empty CHECK (guid IS NULL OR guid <> '')`,
+		`ALTER TABLE items ADD CONSTRAINT items_guid_key UNIQUE (guid)`,
+		`CREATE INDEX idx_items_feed_id ON items(feed_id)`,
+		`UPDATE items SET identity_kind = CASE
+			WHEN link IS NULL AND id = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+				THEN 'legacy_empty'
+			WHEN link IS NULL THEN 'legacy_linkless'
+			ELSE 'legacy'
+		END`,
+		fmt.Sprintf(`UPDATE schema_version SET version = %d WHERE id = 1`, schemaVersionIdentity),
 	})
 }
 
