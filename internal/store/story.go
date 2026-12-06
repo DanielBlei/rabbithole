@@ -193,8 +193,7 @@ func (s *Store) ReplaceStoryClusters(ctx context.Context, clusters []StoryCluste
 
 // StoryClusters returns every persisted story cluster.
 func (s *Store) StoryClusters(ctx context.Context) ([]StoryCluster, error) {
-	return s.queryStoryClusters(ctx, `SELECT id, representative_item_id, method, confidence,
-		created_at, updated_at FROM story_clusters ORDER BY id ASC`)
+	return s.queryStoryClusters(ctx, "")
 }
 
 // HasStoryClusters reports whether any story cluster is persisted. Callers use
@@ -217,110 +216,49 @@ func (s *Store) StoryClustersForItems(ctx context.Context, ids []string) ([]Stor
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.query(ctx, `SELECT DISTINCT cluster_id FROM story_cluster_items
-		WHERE item_id IN (`+placeholders+`) ORDER BY cluster_id ASC`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query story clusters for items: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var clusterIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan story cluster id: %w", err)
-		}
-		clusterIDs = append(clusterIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate story cluster ids: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close story cluster ids: %w", err)
-	}
-	if len(clusterIDs) == 0 {
-		return nil, nil
-	}
-	placeholders = strings.TrimSuffix(strings.Repeat("?,", len(clusterIDs)), ",")
-	args = args[:0]
-	for _, id := range clusterIDs {
-		args = append(args, id)
-	}
-	return s.queryStoryClusters(ctx, `SELECT id, representative_item_id, method, confidence,
-		created_at, updated_at FROM story_clusters WHERE id IN (`+placeholders+`) ORDER BY id ASC`,
-		args...)
+	return s.queryStoryClusters(ctx,
+		`WHERE c.id IN (SELECT cluster_id FROM story_cluster_items WHERE item_id IN (`+
+			strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`))`, args...)
 }
 
-// queryStoryClusters runs a story_clusters select and attaches each cluster's
-// items, ordered by rank.
-func (s *Store) queryStoryClusters(ctx context.Context, query string, args ...any) ([]StoryCluster, error) {
-	rows, err := s.query(ctx, query, args...)
+// The JOIN drops no cluster: every cluster has at least one item.
+func (s *Store) queryStoryClusters(ctx context.Context, where string, args ...any) ([]StoryCluster, error) {
+	rows, err := s.query(ctx, `SELECT c.id, c.representative_item_id, c.method, c.confidence,
+		c.created_at, c.updated_at, ci.item_id, ci.item_rank
+		FROM story_clusters c JOIN story_cluster_items ci ON ci.cluster_id = c.id `+where+`
+		ORDER BY c.id ASC, ci.item_rank ASC, ci.item_id ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query story clusters: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	clusters := make([]StoryCluster, 0)
-	byID := make(map[string]int)
 	for rows.Next() {
 		var (
 			cluster   StoryCluster
+			item      StoryClusterItem
 			createdAt time.Time
 			updatedAt time.Time
 		)
 		if err := rows.Scan(&cluster.ID, &cluster.RepresentativeItemID, &cluster.Method,
-			&cluster.Confidence, &createdAt, &updatedAt); err != nil {
+			&cluster.Confidence, &createdAt, &updatedAt, &item.ItemID, &item.Position); err != nil {
 			return nil, fmt.Errorf("scan story cluster: %w", err)
+		}
+		if n := len(clusters); n > 0 && clusters[n-1].ID == cluster.ID {
+			clusters[n-1].Items = append(clusters[n-1].Items, item)
+			continue
 		}
 		cluster.CreatedAt = utcTime(createdAt)
 		cluster.UpdatedAt = utcTime(updatedAt)
-		byID[cluster.ID] = len(clusters)
+		cluster.Items = []StoryClusterItem{item}
 		clusters = append(clusters, cluster)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate story clusters: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close story clusters: %w", err)
-	}
-	if len(clusters) == 0 {
-		return clusters, nil
-	}
-
-	ids := make([]string, len(clusters))
-	for i, cluster := range clusters {
-		ids[i] = cluster.ID
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	itemArgs := make([]any, len(ids))
-	for i, id := range ids {
-		itemArgs[i] = id
-	}
-	itemRows, err := s.query(ctx, `SELECT cluster_id, item_id, item_rank
-		FROM story_cluster_items WHERE cluster_id IN (`+placeholders+`)
-		ORDER BY cluster_id ASC, item_rank ASC, item_id ASC`, itemArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("query story cluster items: %w", err)
-	}
-	defer func() { _ = itemRows.Close() }()
-	for itemRows.Next() {
-		var (
-			clusterID string
-			item      StoryClusterItem
-		)
-		if err := itemRows.Scan(&clusterID, &item.ItemID, &item.Position); err != nil {
-			return nil, fmt.Errorf("scan story cluster item: %w", err)
-		}
-		if idx, ok := byID[clusterID]; ok {
-			clusters[idx].Items = append(clusters[idx].Items, item)
-		}
-	}
-	if err := itemRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate story cluster items: %w", err)
 	}
 	return clusters, nil
 }
