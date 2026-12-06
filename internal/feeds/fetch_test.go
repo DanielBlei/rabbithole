@@ -6,6 +6,7 @@ package feeds
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -241,5 +242,76 @@ func TestParseFeedMatchesFetchOne(t *testing.T) {
 	}
 	if _, _, err := ParseFeed(src, strings.NewReader("not a feed")); err == nil {
 		t.Error("ParseFeed accepted a document that is not a feed")
+	}
+}
+
+func TestItemsFromFeedTreatsWhitespaceOnlyIdentityAsAbsent(t *testing.T) {
+	const rss = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Whitespace</title>
+<item><title>One</title><guid isPermaLink="false"><![CDATA[   ]]></guid><description>first</description></item>
+<item><title>Two</title><link><![CDATA[  ]]></link><description>second</description></item>
+<item><title>Three</title><guid isPermaLink="false">urn:keep me</guid><description>third</description></item>
+</channel></rss>`
+	items, _, skipped, err := ParseFeedWithStats(Source{ID: "feed-1", Name: "Whitespace"}, strings.NewReader(rss))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped != 0 || len(items) != 3 {
+		t.Fatalf("items = %d skipped = %d, want 3 and 0", len(items), skipped)
+	}
+	if items[0].GUID != "" || items[0].Link != "" {
+		t.Fatalf("whitespace GUID survived: %+v", items[0])
+	}
+	if items[1].GUID != "" || items[1].Link != "" {
+		t.Fatalf("whitespace link survived: %+v", items[1])
+	}
+	if items[0].ID == items[1].ID {
+		t.Fatalf("whitespace-only identities collided: %q", items[0].ID)
+	}
+	if items[2].GUID != "urn:keep me" {
+		t.Fatalf("usable GUID bytes changed: %q", items[2].GUID)
+	}
+}
+
+func TestParseFeedFallbackHashesSummaryBeyondLimit(t *testing.T) {
+	head := strings.Repeat("a", summaryLimit)
+	const rss = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Long</title>
+<item><title>Same</title><description>%s one</description></item>
+<item><title>Same</title><description>%s two</description></item>
+</channel></rss>`
+	items, _, skipped, err := ParseFeedWithStats(
+		Source{ID: "feed-1", Name: "Long"},
+		strings.NewReader(fmt.Sprintf(rss, head, head)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped != 0 || len(items) != 2 {
+		t.Fatalf("items = %d skipped = %d, want 2 and 0", len(items), skipped)
+	}
+	if items[0].ID == items[1].ID {
+		t.Fatalf("fallback IDs collided for summaries differing after the limit: %q", items[0].ID)
+	}
+	if items[0].Summary != items[1].Summary {
+		t.Fatalf("stored summaries should be truncated identically: %q vs %q", items[0].Summary, items[1].Summary)
+	}
+}
+
+func TestParseFeedWithStatsReportsSkippedIdentity(t *testing.T) {
+	const rss = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Empty</title>
+<item></item>
+</channel></rss>`
+	items, _, skipped, err := ParseFeedWithStats(Source{ID: "feed-1", Name: "Empty"}, strings.NewReader(rss))
+	if err != nil {
+		t.Fatalf("ParseFeedWithStats: %v", err)
+	}
+	if len(items) != 0 || skipped != 1 {
+		t.Fatalf("items = %d skipped = %d, want 0 and 1", len(items), skipped)
+	}
+	plain, _, err := ParseFeed(Source{ID: "feed-1", Name: "Empty"}, strings.NewReader(rss))
+	if err != nil || len(plain) != 0 {
+		t.Fatalf("ParseFeed = %d items, err %v; want none", len(plain), err)
 	}
 }
