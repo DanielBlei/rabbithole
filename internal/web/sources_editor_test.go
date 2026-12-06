@@ -551,7 +551,7 @@ func TestSourcesPagesListenForIngestChanges(t *testing.T) {
 		if page == "manage" {
 			path = "/sources/manage"
 		}
-		out := get(t, w, path)
+		out := getFilled(t, w, path)
 		wantAttrs(t, page+" listener", tagWith(t, out, "hx-get", "/sources/live?page="+page), map[string]string{
 			"hx-trigger": "sources-ingest-change from:body", "hx-swap": "none", "hidden": present,
 		})

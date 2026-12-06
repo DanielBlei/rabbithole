@@ -14,7 +14,7 @@
     <div class="src-wxrow"><div class="wx-chip" id="wxChip"></div></div>
     {{/* An ingestion run starting or ending anywhere on the page (static/js/ingest.js
          raises the event) refreshes this page's live parts out of band. */}}
-    {{if or (eq .Section "overview") (eq .Section "manage")}}<span hidden hx-get="/sources/live?page={{.Section}}" hx-trigger="sources-ingest-change from:body" hx-swap="none"></span>{{end}}
+    {{if or (eq .Section "overview") (eq .Section "manage")}}<span hidden hx-get="/sources/live?page={{.Section}}" hx-trigger="sources-ingest-change from:body{{if .StatsPending}}, load{{end}}" hx-swap="none"></span>{{end}}
     {{if eq .Section "ingestion"}}<span hidden hx-get="/ingestion/live?page={{.Ingestion.Page}}" hx-trigger="sources-ingest-change from:body" hx-swap="none"></span>{{end}}
     {{if eq .Section "manage"}}{{template "sourcesManage" .}}{{else if eq .Section "library"}}{{template "sourcesLibrary" .Library}}{{else if eq .Section "ingestion"}}{{template "sourcesIngestion" .Ingestion}}{{else}}{{template "sourcesOverview" .}}{{end}}
   </div>

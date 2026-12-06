@@ -129,7 +129,7 @@ func (s *Web) handleSourcesBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data, err := s.sourcesData(ctx, "", false)
+	data, err := s.sourcesData(ctx, "", statsOff)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -247,7 +247,7 @@ func (s *Web) handleSourcesUndo(w http.ResponseWriter, r *http.Request) {
 // writeBulkReply answers a bulk or an undo: each named row as an out-of-band
 // replacement, the page counts, and the toast marker.
 func (s *Web) writeBulkReply(w http.ResponseWriter, r *http.Request, ids []string, flash flashData) {
-	data, err := s.sourcesData(r.Context(), "", true)
+	data, err := s.sourcesData(r.Context(), "", statsWait)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

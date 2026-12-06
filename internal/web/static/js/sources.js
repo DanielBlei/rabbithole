@@ -1518,6 +1518,28 @@
     var into = e.detail && e.detail.target;
     if (into && into.matches && into.matches('[data-src-cands]')) foundFeeds(into.closest('.mg-ed'));
   });
+  // A failed fill request swaps the placeholders for their retry.
+  function statsFailed(e) {
+    if (!/^\/sources\/live\b/.test(requestPath(e))) return;
+    document.querySelectorAll('[data-stats-pending]').forEach(function (box) {
+      box.setAttribute('data-failed', '');
+      var load = box.querySelector('[data-stats-load]');
+      var fail = box.querySelector('[data-stats-fail]');
+      if (load && fail) { load.hidden = true; fail.hidden = false; }
+    });
+  }
+  ['htmx:responseError', 'htmx:sendError', 'htmx:timeout'].forEach(function (name) {
+    document.body.addEventListener(name, statsFailed);
+  });
+  document.body.addEventListener('htmx:beforeRequest', function (e) {
+    if (!/^\/sources\/live\b/.test(requestPath(e))) return;
+    document.querySelectorAll('[data-stats-pending][data-failed]').forEach(function (box) {
+      box.removeAttribute('data-failed');
+      var load = box.querySelector('[data-stats-load]');
+      var fail = box.querySelector('[data-stats-fail]');
+      if (load && fail) { load.hidden = false; fail.hidden = true; }
+    });
+  });
   // A live refresh swaps rows in out of band; the filters and search apply to
   // them the same way.
   document.body.addEventListener('htmx:oobAfterSwap', function (e) { if (!ignorable(e)) refresh(); });

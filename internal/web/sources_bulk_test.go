@@ -587,7 +587,7 @@ func TestRemovedRowSaysHowLongAgo(t *testing.T) {
 	}
 	w.now = func() time.Time { return time.Now().Add(3*time.Hour + time.Minute) }
 
-	data, err := w.sourcesData(t.Context(), "", false)
+	data, err := w.sourcesData(t.Context(), "", statsOff)
 	if err != nil {
 		t.Fatalf("sourcesData: %v", err)
 	}
@@ -618,7 +618,7 @@ func TestRemovedRowStateSpanTitleIsFullTime(t *testing.T) {
 	}
 	w.now = func() time.Time { return time.Now().Add(3*time.Hour + time.Minute) }
 
-	data, err := w.sourcesData(t.Context(), "", false)
+	data, err := w.sourcesData(t.Context(), "", statsOff)
 	if err != nil {
 		t.Fatalf("sourcesData: %v", err)
 	}
@@ -642,7 +642,7 @@ func TestRowOwnTags(t *testing.T) {
 			{Name: "Beta", URL: "https://beta.test/feed"},
 		},
 	})
-	data, err := w.sourcesData(t.Context(), "", false)
+	data, err := w.sourcesData(t.Context(), "", statsOff)
 	if err != nil {
 		t.Fatalf("sourcesData: %v", err)
 	}

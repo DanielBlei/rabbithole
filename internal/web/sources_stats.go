@@ -85,6 +85,18 @@ func (s *Web) statsKey(ctx context.Context, last *store.IngestRun, now time.Time
 	return fmt.Sprintf("%d/%s/%s", v, s.runKey(last), now.UTC().Format("2006-01-02"))
 }
 
+// reusable reports the same key, or a live run inside liveStatsTTL. The caller holds c.mu.
+func (s *Web) reusable(key, run string, now time.Time) bool {
+	c := &s.srcStats
+	if !c.ok {
+		return false
+	}
+	if key != "" && c.key == key {
+		return true
+	}
+	return s.ing.Status().Running && c.runKey == run && now.Sub(c.at) < liveStatsTTL
+}
+
 // sourceStats returns the per-source stats keyed by source name. The map is
 // shared: callers must not modify it.
 func (s *Web) sourceStats(
@@ -97,10 +109,7 @@ func (s *Web) sourceStats(
 	c := &s.srcStats
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ok && key != "" && c.key == key {
-		return c.m, nil
-	}
-	if c.ok && s.ing.Status().Running && c.runKey == run && now.Sub(c.at) < liveStatsTTL {
+	if s.reusable(key, run, now) {
 		return c.m, nil
 	}
 	m, err := s.db.SourceStats(ctx, now, store.SourceStatsOpts{
@@ -111,6 +120,25 @@ func (s *Web) sourceStats(
 	}
 	c.m, c.key, c.runKey, c.at, c.ok = m, key, run, now, true
 	return m, nil
+}
+
+// cachedStats never reads the aggregate or waits for one in flight.
+func (s *Web) cachedStats(
+	ctx context.Context,
+	last *store.IngestRun,
+	now time.Time,
+) (map[string]store.SourceStat, bool) {
+	key := s.statsKey(ctx, last, now)
+	run := s.runKey(last)
+	c := &s.srcStats
+	if !c.mu.TryLock() {
+		return nil, false
+	}
+	defer c.mu.Unlock()
+	if s.reusable(key, run, now) {
+		return c.m, true
+	}
+	return nil, false
 }
 
 // highPlus is how the high tier reads in a count: "7+".
@@ -193,6 +221,9 @@ type rowStats struct {
 	Sig sigStats
 	Eng engStats
 
+	// Pending leaves only the fetch times filled; the page draws placeholders for the rest.
+	Pending bool
+
 	// AvgMs is the mean fetch time of the successful recent attempts, LastMs the
 	// latest fetch's; zero when unknown.
 	AvgMs, LastMs     int
@@ -230,10 +261,16 @@ func (r *feedRowData) applyStats(st store.SourceStat, h store.FeedHealth, now ti
 		Up: st.ThumbsUp, Down: st.ThumbsDown,
 	}
 
+	r.Stats = rs
+	r.applyFetch(h)
+}
+
+// applyFetch fills the fetch times, which do not need the aggregate.
+func (r *feedRowData) applyFetch(h store.FeedHealth) {
+	rs := &r.Stats
 	rs.AvgMs = avgFetchMs(h.Recent)
 	rs.LastMs = int(h.Elapsed.Round(time.Millisecond) / time.Millisecond)
 	rs.AvgText, rs.LastText = fmtMs(rs.AvgMs), fmtMs(rs.LastMs)
-	r.Stats = rs
 }
 
 // avgFetchMs is the mean fetch time in milliseconds over the successful
@@ -339,20 +376,39 @@ func tierBarOf(high, mid, low, unscored int) tierBar {
 	return b
 }
 
-// addStats fills every row's stats. On a read failure the rows keep zero stats
-// and the page carries a note, the way a health read failure degrades.
+// addStats fills every row's stats. With wait unset, uncached stats are left
+// for the page to fetch: rows keep their fetch times and are marked pending. A
+// read failure leaves zero stats and a page note.
 func (s *Web) addStats(
-	ctx context.Context, data *sourcesData, health map[string]store.FeedHealth, last *store.IngestRun, now time.Time,
+	ctx context.Context, data *sourcesData, health map[string]store.FeedHealth,
+	last *store.IngestRun, now time.Time, wait bool,
 ) {
-	stats, err := s.sourceStats(ctx, last, now)
-	if err != nil {
-		log.Error().Err(err).Msg("read source stats")
-		if data.Error == "" {
-			data.Error = "source stats unavailable: " + err.Error()
+	var stats map[string]store.SourceStat
+	if len(data.Rows) == 0 {
+		return
+	}
+	if wait {
+		var err error
+		stats, err = s.sourceStats(ctx, last, now)
+		if err != nil {
+			log.Error().Err(err).Msg("read source stats")
+			data.statsErr = err
+			if data.Error == "" {
+				data.Error = "source stats unavailable: " + err.Error()
+			}
 		}
+	} else if m, ok := s.cachedStats(ctx, last, now); ok {
+		stats = m
+	} else {
+		data.StatsPending = true
 	}
 	for i := range data.Rows {
 		row := &data.Rows[i]
+		if data.StatsPending {
+			row.applyFetch(health[row.ID])
+			row.Stats.Pending = true
+			continue
+		}
 		row.applyStats(stats[row.Name], health[row.ID], now)
 	}
 }

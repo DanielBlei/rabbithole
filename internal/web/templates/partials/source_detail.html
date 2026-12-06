@@ -137,14 +137,7 @@
        submit would pick it up. */}}
   <aside class="mg-ed__side" aria-label="Source activity">
     <h3 class="mg-ed__h">Last 30 days</h3>
-    <dl class="mg-facts">
-      <dt>Status</dt><dd>{{.Status}}</dd>
-      <dt>Stored items</dt><dd><span class="mg-facts__txt">{{.ItemsText}}</span></dd>
-      <dt>Signal</dt><dd>{{if .Never}}{{.SignalText}}{{else}}{{template "tierBar" .Stats.Sig.Bar}}<span class="mg-facts__txt">{{.SignalText}}</span>{{end}}</dd>
-      <dt>Reader activity</dt><dd>{{.ActivityText}}</dd>
-      <dt>Fetch time</dt><dd>{{.FetchText}}</dd>
-      <dt>In effect</dt><dd>{{.Effective}}</dd>
-    </dl>
+    {{template "sourceFacts" .}}
     <h3 class="mg-ed__h">Fetch history{{with .HistoryHint}} <span class="sh-hint">{{.}}</span>{{end}}</h3>
     {{if .History}}
     <ol class="mg-hist">
@@ -216,4 +209,22 @@
         <p class="sh-hint" data-src-hint="max" data-fallback="{{.DefaultCap}}" data-from="{{.CapFrom}}" data-own="{{.OwnMax}}"><span data-src-hint-t>{{.CapHint}}</span>. 0 means no cap.</p>
       </div>
     </div>
+{{end}}
+
+{{/* A stats fill replaces this out of band, so an open editor is not swapped. */}}
+{{define "sourceFacts"}}
+<dl class="mg-facts" id="facts-{{.ID}}"{{if .OOB}} hx-swap-oob="true"{{end}}>
+      <dt>Status</dt><dd>{{.Status}}</dd>
+      {{- if and .Stats.Pending (not .Never)}}
+      <dt>Stored items</dt><dd><span class="sk sk--fact" role="status" aria-label="Loading stored items" data-stats-pending></span></dd>
+      <dt>Signal</dt><dd><span class="sk sk--fact" role="status" aria-label="Loading signal" data-stats-pending></span></dd>
+      <dt>Reader activity</dt><dd><span class="sk sk--fact" role="status" aria-label="Loading reader activity" data-stats-pending></span></dd>
+      {{- else}}
+      <dt>Stored items</dt><dd><span class="mg-facts__txt">{{.ItemsText}}</span></dd>
+      <dt>Signal</dt><dd>{{if .Never}}{{.SignalText}}{{else}}{{template "tierBar" .Stats.Sig.Bar}}<span class="mg-facts__txt">{{.SignalText}}</span>{{end}}</dd>
+      <dt>Reader activity</dt><dd>{{.ActivityText}}</dd>
+      {{- end}}
+      <dt>Fetch time</dt><dd>{{.FetchText}}</dd>
+      <dt>In effect</dt><dd>{{.Effective}}</dd>
+</dl>
 {{end}}

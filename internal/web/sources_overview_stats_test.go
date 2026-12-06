@@ -337,7 +337,7 @@ func overviewSectionsWeb(t *testing.T) (*Web, *store.Store) {
 
 func TestOverviewRendersSections(t *testing.T) {
 	w, db := overviewSectionsWeb(t)
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 
 	for _, want := range []string{
 		// Brief and order of the sections.
@@ -424,7 +424,7 @@ func TestOverviewSectionsOrderWithLibrary(t *testing.T) {
 
 func TestOverviewSectionsEmptyStates(t *testing.T) {
 	w, _ := sourcesTestWeb(t, config.FeedsDoc{Feeds: []config.Feed{{Name: "Alpha", URL: "https://alpha.test/feed"}}})
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 
 	for _, want := range []string{
 		"Nothing fetched yet. Run ingestion to see volume.",
@@ -473,7 +473,7 @@ func TestOverviewRendersGoneQuiet(t *testing.T) {
 	clock := time.Now().Add(60*24*time.Hour + time.Hour)
 	w.now = func() time.Time { return clock }
 
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 	for _, want := range []string{
 		`<li class="ov-att ov-att--quiet">`,
 		"Gone quiet: Alpha",
@@ -489,7 +489,7 @@ func TestOverviewRendersGoneQuiet(t *testing.T) {
 	if strings.Contains(out, "Nothing failing.") {
 		t.Error("all-clear shown with a source gone quiet")
 	}
-	if manage := get(t, w, "/sources/manage"); !strings.Contains(manage, "Gone quiet") {
+	if manage := getFilled(t, w, "/sources/manage"); !strings.Contains(manage, "Gone quiet") {
 		t.Errorf("Manage row lacks the Gone quiet state; body=%s", manage)
 	}
 }

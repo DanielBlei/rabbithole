@@ -59,7 +59,7 @@ func TestManageRowAttributesFromStoredItems(t *testing.T) {
 		{Name: "Beta", URL: "https://beta.test/feed"},
 	}})
 	itemAdder(t, db)("Alpha")
-	page := get(t, w, "/sources/manage")
+	page := getFilled(t, w, "/sources/manage")
 	wantAttrs(t, "Alpha", tagWith(t, page, "data-name", "Alpha"), map[string]string{
 		"data-perweek": "0.125", "data-signal": "", "data-last": present,
 	})

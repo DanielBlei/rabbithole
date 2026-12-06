@@ -760,7 +760,7 @@ func (s *Web) handleLibraryFill(w http.ResponseWriter, r *http.Request) {
 		}
 		s.renderFragment(w, "sourcesLibNav", nav)
 	case "overview":
-		data, err := s.sourcesData(r.Context(), "", false)
+		data, err := s.sourcesData(r.Context(), "", statsOff)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

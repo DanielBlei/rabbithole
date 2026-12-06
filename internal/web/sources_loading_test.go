@@ -45,7 +45,7 @@ func failingMix(t *testing.T) *Web {
 // Pages that draw no source rows count the same as the row-building read.
 func TestNavCountsMatchTheFullRead(t *testing.T) {
 	w := failingMix(t)
-	full, err := w.sourcesData(t.Context(), "", false)
+	full, err := w.sourcesData(t.Context(), "", statsOff)
 	if err != nil {
 		t.Fatal(err)
 	}
