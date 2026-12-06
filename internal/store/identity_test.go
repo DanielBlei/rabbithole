@@ -127,8 +127,8 @@ func TestRecordUnchangedScoredItemIsNoOp(t *testing.T) {
 	}
 	// Pin updated_at to a known earlier value so a write during the no-op
 	// Record is unambiguous, rather than hoping a same-tick read differs.
-	if _, err := db.db.ExecContext(ctx,
-		"UPDATE items SET updated_at = '2020-01-01T00:00:00.000000000Z' WHERE id = ?", item.ID); err != nil {
+	if _, err := db.exec(ctx,
+		"UPDATE items SET updated_at = ? WHERE id = ?", sqlTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)), item.ID); err != nil {
 		t.Fatalf("pin updated_at: %v", err)
 	}
 	var beforeUpdated time.Time
