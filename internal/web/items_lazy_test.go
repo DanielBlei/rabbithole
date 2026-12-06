@@ -33,7 +33,8 @@ func TestRowLazyPlaceholders(t *testing.T) {
 	for _, want := range []string{
 		`class="tg-radio tg-radio-note" hx-get="/items/a/note"`,
 		`class="tg-radio tg-radio-dive" hx-get="/items/a/brief/status"`,
-		`hx-trigger="change once"`,
+		`hx-trigger="change[!target.dataset.ok]"`,
+		`hx-on::after-request="if(event.detail.successful)this.dataset.ok=1"`,
 		`hx-target="next .tg-panel-note"`,
 		`hx-target="next .tg-panel-dive"`,
 		`<div class="note-view"><p class="note-empty">No note yet.</p></div>`,
@@ -147,5 +148,17 @@ func TestRowPendingAndReadyBriefStayInline(t *testing.T) {
 	body = feedPage(t, w)
 	if !strings.Contains(body, `id="brief-r"`) || !strings.Contains(body, `hx-post="/items/r/brief/refresh"`) {
 		t.Errorf("ready row missing its full panel:\n%s", body)
+	}
+}
+
+func TestRowLazyNoteURLEscapesID(t *testing.T) {
+	var buf strings.Builder
+	rd := toRow(store.ItemRow{ID: "a b/c?"})
+	rd.Brief = unavailableView(rd.ID)
+	if err := feedTmpl.ExecuteTemplate(&buf, "row", rd); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `hx-get="/items/a%20b%2Fc%3F/note"`) {
+		t.Errorf("note URL does not carry the path-escaped id:\n%s", buf.String())
 	}
 }

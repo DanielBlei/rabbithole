@@ -18,8 +18,8 @@
   <div class="gauge"><span class="gauge-bar" style="--score:{{.Score}};" data-score="{{.Score}}" tabindex="0" aria-label="Score {{.Score}} out of 10" data-tip="score {{.Score}} / 10"><span class="bar {{.Tier}}">{{.GaugeBar}}</span></span><span class="gauge__meta">{{.Source}} &middot; {{.Date}}</span></div>
   <div class="toggles">
     <input type="radio" name="tg{{.ID}}" id="tg-why-{{.ID}}" class="tg-radio tg-radio-why">
-    <input type="radio" name="tg{{.ID}}" id="tg-note-{{.ID}}" class="tg-radio tg-radio-note"{{if not .HasNote}} hx-get="/items/{{.ID}}/note" hx-trigger="change once" hx-params="none" hx-target="next .tg-panel-note" hx-swap="innerHTML"{{end}}>
-    <input type="radio" name="tg{{.ID}}" id="tg-dive-{{.ID}}" class="tg-radio tg-radio-dive"{{if eq .Brief.Status "idle"}} hx-get="/items/{{.Brief.URLID}}/brief/status" hx-trigger="change once" hx-params="none" hx-target="next .tg-panel-dive" hx-swap="innerHTML"{{end}}>
+    <input type="radio" name="tg{{.ID}}" id="tg-note-{{.ID}}" class="tg-radio tg-radio-note"{{if not .HasNote}} hx-get="/items/{{.Brief.URLID}}/note" hx-trigger="change[!target.dataset.ok]" hx-on::after-request="if(event.detail.successful)this.dataset.ok=1" hx-params="none" hx-target="next .tg-panel-note" hx-swap="innerHTML"{{end}}>
+    <input type="radio" name="tg{{.ID}}" id="tg-dive-{{.ID}}" class="tg-radio tg-radio-dive"{{if eq .Brief.Status "idle"}} hx-get="/items/{{.Brief.URLID}}/brief/status" hx-trigger="change[!target.dataset.ok]" hx-on::after-request="if(event.detail.successful)this.dataset.ok=1" hx-params="none" hx-target="next .tg-panel-dive" hx-swap="innerHTML"{{end}}>
     <div class="tg-tabs">
       <label class="tg-tab tg-tab-why" for="tg-why-{{.ID}}">why</label>
       <label class="tg-tab tg-tab-note" for="tg-note-{{.ID}}">note</label>

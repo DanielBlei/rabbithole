@@ -548,6 +548,16 @@ function fetchFeed(){
     .then(function(text){ return new DOMParser().parseFromString(text, 'text/html'); });
 }
 
+// One counter for every replacement of the list (bulk reload, row refill): a
+// read that is no longer the latest must not touch the page.
+var feedList = (function(){
+  var latest = 0;
+  return {
+    take: function(){ return ++latest; },
+    live: function(ticket){ return ticket === latest; }
+  };
+})();
+
 (function(){
   // After a seen/hide mutation re-renders a row, if its new status falls outside
   // the active View filter (e.g. you hid an item while not viewing hidden), hold
@@ -592,35 +602,72 @@ function fetchFeed(){
     if (el && next) el.textContent = next.textContent;
   }
   function refresh(doc){ tweenAvg(doc); setHigh(doc); }
+  function leadOf(unit){
+    return unit.classList.contains('row') ? unit : unit.querySelector('.row');
+  }
+  function units(parent){
+    return Array.prototype.filter.call(parent.children, function(el){
+      return el.classList.contains('row') || el.classList.contains('story-group');
+    });
+  }
+  function memberIds(unit){
+    return Array.prototype.map.call(unit.querySelectorAll('.story-group__list li[data-id]'),
+      function(li){ return li.getAttribute('data-id'); }).join(',');
+  }
+  function enter(node){
+    if (window.htmx) htmx.process(node);
+    return node;
+  }
+  // The page's units become the fresh ones, in the server's order. A unit that
+  // is already there stays put with its open panels and typed notes; a group
+  // whose members changed swaps everything but its lead row.
+  function reconcile(body, fresh){
+    var order = units(fresh);
+    var keep = {};
+    order.forEach(function(unit){ keep[leadOf(unit).dataset.id] = unit; });
+    var live = {};
+    units(body).forEach(function(unit){
+      var id = leadOf(unit).dataset.id;
+      var want = keep[id];
+      if (!want || want.classList.contains('story-group') !== unit.classList.contains('story-group')){
+        unit.remove();
+        return;
+      }
+      live[id] = unit;
+      if (want.classList.contains('story-group') && memberIds(want) !== memberIds(unit)){
+        Array.prototype.slice.call(unit.children, 1).forEach(function(el){ el.remove(); });
+        Array.prototype.slice.call(want.children, 1).forEach(function(el){
+          unit.append(enter(document.importNode(el, true)));
+        });
+        unit.setAttribute('class', want.getAttribute('class'));
+      }
+    });
+    var at = units(body)[0] || null;
+    order.forEach(function(unit){
+      var id = leadOf(unit).dataset.id;
+      var node = live[id];
+      if (node && node === at){
+        var after = units(body);
+        at = after[after.indexOf(node) + 1] || null;
+        return;
+      }
+      if (!node) node = enter(document.importNode(unit, true));
+      body.insertBefore(node, at || body.querySelector('[data-search-none]'));
+    });
+  }
   // The page is re-read so a group whose lead left comes back and rows from the
-  // next page fill the gap.
-  function resync(parent, before, ids){
+  // next page fill the gap. Only the latest list read may touch the page.
+  function resync(){
+    var mine = feedList.take();
     fetchFeed()
       .then(function(doc){
+        if (!feedList.live(mine)) return;
         if (!doc.querySelector('.pane__body .row')){ window.location.reload(); return; }
-        var seen = [];
-        ids.forEach(function(id){
-          var sel = '.pane__body .row[data-id="' + id + '"]';
-          if (document.querySelector(sel)) return;
-          var row = doc.querySelector(sel);
-          var unit = row && row.closest('.story-group');
-          if (!unit || seen.indexOf(unit) !== -1) return;
-          seen.push(unit);
-          var node = document.importNode(unit, true);
-          parent.insertBefore(node, before && before.parentNode === parent ? before : null);
-          if (window.htmx) htmx.process(node);
-        });
-        var body = document.querySelector('.pane__body');
-        var tail = body.querySelector('[data-search-none]');
-        Array.prototype.forEach.call(doc.querySelector('.pane__body').children, function(unit){
-          var lead = unit.classList.contains('row') ? unit : unit.querySelector('.row');
-          if (!lead || body.querySelector('.row[data-id="' + lead.dataset.id + '"]')) return;
-          var node = document.importNode(unit, true);
-          body.insertBefore(node, tail);
-          if (window.htmx) htmx.process(node);
-        });
+        reconcile(document.querySelector('.pane__body'), doc.querySelector('.pane__body'));
+        document.getElementById('pane').dataset.matching = doc.getElementById('pane').dataset.matching;
         feedPager.sync(doc);
         refresh(doc);
+        feedSearch.apply();
       })
       .catch(function(){});
   }
@@ -634,15 +681,9 @@ function fetchFeed(){
     // An htmx swap or a list reload may have replaced the row while it waited.
     // A replaced story group keeps its rows, so the live list is what counts.
     if (!row.closest('.pane__body')) return;
-    var group = row.closest('.story-group');
-    var ids = group ? Array.prototype.map.call(
-      group.querySelectorAll('.story-group__list li[data-id]'),
-      function(li){ return li.getAttribute('data-id'); }) : [];
-    var unit = group || row;
-    var parent = unit.parentNode, next = unit.nextSibling;
-    unit.remove();
+    (row.closest('.story-group') || row).remove();
     uncount(row);
-    resync(parent, next, ids);
+    resync();
   }
   function leave(row){
     if (row._leaving) return;

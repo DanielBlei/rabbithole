@@ -34,7 +34,6 @@
   var generation = 0;    // moves with the selection, so a late reply can tell it is stale
   var inFlight = false;
   var request = 0;       // names the action in flight, so a superseded one settles silently
-  var listRequest = 0;   // names the latest list reload, so an older reply is dropped
   var clearWanted = false; // a clear asked for while an action was in flight
   var pending = false;   // "all" is waiting for its ids
   var stale = false;     // the filters moved on and the page is about to be replaced
@@ -230,12 +229,33 @@
       });
   }
 
+  // Note text typed into a row whose editor has not loaded yet, by item id. A
+  // draft stays until it lands in a row that is in the list, so a second reload
+  // or a failed editor load does not lose it.
+  var latent = new Map();
+
+  function restore(row, draft){
+    row.querySelector('.note-input').value = draft.text;
+    var editor = row.querySelector('.note-toggle');
+    if (editor) editor.checked = draft.editing;
+    var tab = row.querySelector('.tg-radio-note');
+    if (tab) tab.checked = draft.shown;
+  }
+
+  document.addEventListener('htmx:afterSwap', function(e){
+    var row = e.target && e.target.closest && e.target.closest('.row');
+    var draft = row && latent.get(row.dataset.id);
+    if (!draft || !body.contains(row) || !row.querySelector('.note-input')) return;
+    latent.delete(row.dataset.id);
+    restore(row, draft);
+  });
+
   // Swaps in the list as the server now renders it, along with the counts that
   // describe it. Note text typed but not applied is carried over by item id.
   function reloadList(){
-    var mine = ++listRequest;
+    var mine = feedList.take();
     return fetchFeed().then(function(doc){
-      if (mine !== listRequest) return;
+      if (!feedList.live(mine)) return;
       var nextPane = doc.getElementById('pane');
       var nextBody = nextPane && nextPane.querySelector('.pane__body');
       // No rows means the zero-state, which only a whole page renders.
@@ -243,44 +263,37 @@
         window.location.reload();
         return;
       }
-      var drafts = new Map();
       rows().forEach(function(row){
         var note = row.querySelector('.note-input');
         if (!note || note.value === note.defaultValue) return;
         var editor = row.querySelector('.note-toggle');
         var tab = row.querySelector('.tg-radio-note');
-        drafts.set(row.dataset.id, {text: note.value, editing: !!(editor && editor.checked), shown: !!(tab && tab.checked)});
+        latent.set(row.dataset.id, {text: note.value, editing: !!(editor && editor.checked), shown: !!(tab && tab.checked)});
       });
       body.replaceChildren.apply(body, Array.prototype.map.call(nextBody.childNodes, function(node){
         return document.importNode(node, true);
       }));
-      // A row without a note loads its editor on first open, so its draft waits.
+      var present = new Set();
       var waiting = [];
-      function restore(row, draft){
-        row.querySelector('.note-input').value = draft.text;
-        var editor = row.querySelector('.note-toggle');
-        if (editor) editor.checked = draft.editing;
-        var tab = row.querySelector('.tg-radio-note');
-        if (tab) tab.checked = draft.shown;
-      }
       rows().forEach(function(row){
-        var draft = drafts.get(row.dataset.id);
+        var draft = latent.get(row.dataset.id);
         if (!draft) return;
-        if (row.querySelector('.note-input')) restore(row, draft);
-        else waiting.push({row: row, draft: draft});
+        present.add(row.dataset.id);
+        if (row.querySelector('.note-input')){
+          latent.delete(row.dataset.id);
+          restore(row, draft);
+        } else waiting.push(row);
       });
+      latent.forEach(function(draft, id){ if (!present.has(id)) latent.delete(id); });
       pane.dataset.matching = nextPane.dataset.matching;
       ['statTotal', 'statHigh', 'statAvg'].forEach(function(id){
         var cur = document.getElementById(id), next = doc.getElementById(id);
         if (cur && next) cur.textContent = next.textContent;
       });
       if (window.htmx) htmx.process(body);
-      waiting.forEach(function(w){
-        var tab = w.row.querySelector('.tg-radio-note');
+      waiting.forEach(function(row){
+        var tab = row.querySelector('.tg-radio-note');
         if (!tab) return;
-        w.row.addEventListener('htmx:afterSwap', function(){
-          if (w.row.querySelector('.note-input')) restore(w.row, w.draft);
-        }, {once: true});
         tab.checked = true;
         tab.dispatchEvent(new Event('change', {bubbles: true}));
       });
