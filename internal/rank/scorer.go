@@ -319,6 +319,12 @@ func ParseScores(raw string, items []feeds.Item) ([]ItemScore, error) {
 		if len(items) == 1 {
 			// Only one possible target, whatever index the model reported.
 			idx = 0
+		} else if idx < 0 || idx >= len(items) {
+			// validateIndexes only runs for len(items) > 1, so an empty batch
+			// (or any uncovered case) still needs an explicit bounds check:
+			// without it items[idx] panics. Drop the entry so the caller retries
+			// item-by-item instead of crashing.
+			continue
 		}
 		out = append(out, ItemScore{
 			ID:     items[idx].ID,

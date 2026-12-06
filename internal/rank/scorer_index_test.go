@@ -5,6 +5,7 @@ package rank
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/DanielBlei/rabbithole/internal/feeds"
@@ -121,6 +122,40 @@ func TestScoreBatchRejectsInvalidIndexesAndRetriesIndividually(t *testing.T) {
 	for _, it := range items {
 		if _, ok := got[it.ID]; !ok {
 			t.Errorf("item %q missing after retry of rejected batch", it.ID)
+		}
+	}
+}
+
+func TestParseScoresEmptyBatchDoesNotPanic(t *testing.T) {
+	// A scored entry reported against an empty batch must not panic on
+	// items[idx]: the bounds check drops it and ParseScores returns the usual
+	// "no valid scores" error so the caller can retry.
+	for _, idx := range []int{-1, 0, 1, 5, 99} {
+		raw := `{"scores":[{"index":` + strconv.Itoa(idx) + `,"score":9,"reason":"deep inference work"}]}`
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("ParseScores(empty items, index %d) panicked: %v", idx, r)
+				}
+			}()
+			if _, err := ParseScores(raw, nil); err == nil {
+				t.Fatalf("ParseScores(empty items, index %d): got nil error, want rejection", idx)
+			}
+		}()
+	}
+}
+
+func TestParseScoresEmptyBatchEmptyResponse(t *testing.T) {
+	// No items and no usable verdict is an error, never a panic, for every
+	// shape a model might return.
+	for _, raw := range []string{
+		`{"scores":[]}`,
+		`{"scores":null}`,
+		`{}`,
+		`not json at all`,
+	} {
+		if _, err := ParseScores(raw, nil); err == nil {
+			t.Fatalf("ParseScores(nil items, %q): got nil error, want rejection", raw)
 		}
 	}
 }
