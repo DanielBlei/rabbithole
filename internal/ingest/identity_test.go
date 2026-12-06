@@ -359,3 +359,63 @@ func assertIngestItemCount(t *testing.T, db *store.Store, want int) {
 		t.Fatalf("item count = %d, want %d", len(rows), want)
 	}
 }
+
+func TestRunBackfillsGUIDFromDedupedItemThenFollowsLinkChange(t *testing.T) {
+	const twoItems = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Feed</title>
+<item><title>Shared</title><link>https://x.test/shared</link><description>summary</description></item>
+<item><title>Shared with GUID</title><link>https://x.test/shared</link>
+<guid isPermaLink="false">urn:shared</guid><description>summary</description></item>
+</channel></rss>`
+	var body atomic.Value
+	body.Store(twoItems)
+	cfg := testConfig(t, config.Feed{Name: "Identity", URL: serveDynamicRSS(t, &body)})
+	db := openStore(t, cfg)
+	if _, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient}); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+	assertIngestItemCount(t, db, 1)
+
+	// The GUID arrived only on the deduped entry. Once it is backfilled, a
+	// later link change must follow it to the same canonical row.
+	body.Store(feedRSSWithGUID("Shared", "urn:shared", "https://x.test/moved"))
+	out, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient})
+	if err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	if out.Scored != 0 {
+		t.Fatalf("second Run scored %d items, want 0 (identity already known)", out.Scored)
+	}
+	assertIngestItemCount(t, db, 1)
+	rows, err := db.List(t.Context(), store.ListFilter{})
+	if err != nil || len(rows) != 1 || rows[0].Link != "https://x.test/moved" {
+		t.Fatalf("rows = %+v, err %v; want one row moved to the new link", rows, err)
+	}
+}
+
+func TestRunPersistsScoreForExistingUnscoredItem(t *testing.T) {
+	const link = "https://x.test/later"
+	cfg := testConfig(t, config.Feed{Name: "Feed", URL: serveRSS(t, linkOnlyRSS("Later", link))})
+	db := openStore(t, cfg)
+	seed := feeds.Item{ID: "seed-unscored", Link: link, Source: "Feed", Title: "Later"}
+	if err := db.Record(t.Context(), []feeds.Item{seed}, nil, time.Now()); err != nil {
+		t.Fatalf("seed unscored item: %v", err)
+	}
+	out, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if out.Scored != 1 {
+		t.Fatalf("Scored = %d, want 1", out.Scored)
+	}
+	row, err := db.GetByID(t.Context(), seed.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if row.LLMScore == nil || *row.LLMScore != 6 {
+		t.Fatalf("existing unscored item kept score %v, want 6 persisted", row.LLMScore)
+	}
+}
