@@ -377,7 +377,7 @@ func TestBriefURLEscapesItemID(t *testing.T) {
 
 	body := feedPage(t, w)
 	for _, want := range []string{
-		`hx-post="/items/a%20b%2Fc%3F/brief"`,
+		`hx-get="/items/a%20b%2Fc%3F/brief/status"`,
 		`hx-post="/items/d%20e%2Ff%3F/brief/refresh"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -408,7 +408,7 @@ func TestBriefMultipleItemsKeepOwnActions(t *testing.T) {
 	for _, want := range []string{
 		`id="brief-a"`, `hx-post="/items/a/brief/refresh"`,
 		`id="brief-b"`, `hx-post="/items/b/brief"`,
-		`id="brief-c"`, `hx-post="/items/c/brief"`,
+		`hx-get="/items/c/brief/status"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("feed page missing %q:\n%s", want, body)

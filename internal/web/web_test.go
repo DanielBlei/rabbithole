@@ -850,6 +850,7 @@ func TestRoutesRegister(t *testing.T) {
 		{"POST", "/ingest/run", "POST /ingest/run"},
 		{"POST", "/ingest/cancel", "POST /ingest/cancel"},
 		{"POST", "/welcome/x", "POST /welcome/{step}"},
+		{"GET", "/items/1/note", "GET /items/{id}/note"},
 		{"POST", "/items/1/note", "POST /items/{id}/note"},
 		{"POST", "/items/1/seen", "POST /items/{id}/seen"},
 		{"POST", "/items/1/hide", "POST /items/{id}/hide"},

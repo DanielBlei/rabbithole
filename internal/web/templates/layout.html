@@ -8,6 +8,12 @@
 <!-- Beyond the chrome faces (Archivo wordmark + Plex Mono terminal), the rest
      are the user-selectable title/text faces. All are self-hosted and declared
      in style.css; browsers only download the ones the current prefs use. -->
+{{/* href and crossorigin match the @font-face urls so the fetch is reused.
+     fonts-preload.js adds the faces of a saved font preference. */}}
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/ibm-plex-mono-v20-latin_latin-ext-regular.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/ibm-plex-mono-v20-latin_latin-ext-500.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/ibm-plex-mono-v20-latin_latin-ext-600.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/archivo-v25-latin_latin-ext-700.woff2">
 <!-- Blocking, not deferred: it has to run before the first paint. -->
 <script src="/static/js/fonts-preload.js"></script>
 <!-- The rabbit head from the logo, without the wordmark: unreadable at tab size.
@@ -215,7 +221,7 @@
   {{block "pagescripts" .}}{{end}}
   <script src="/static/js/modal.js" defer></script>
   <script src="/static/js/profiles.js" defer></script>
-  <script src="/static/js/tour.js" defer></script>
+  <script src="/static/js/tour-load.js" defer></script>
   <script src="/static/js/ingest.js" defer></script>
   <script src="/static/js/clock.js" defer></script>
   <script src="/static/js/weather.js" defer></script>
