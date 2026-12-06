@@ -4,6 +4,7 @@
 package web
 
 import (
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -85,4 +86,15 @@ func readStatic(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestTourLoaderJavaScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	out, err := exec.Command(node, "--test", "testdata/tour-load.test.mjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node --test: %v\n%s", err, out)
+	}
 }

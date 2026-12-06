@@ -1540,6 +1540,37 @@
       if (load && fail) { load.hidden = false; fail.hidden = true; }
     });
   });
+  // A live fill never replaces a unit whose editor is open now, even one opened
+  // after the request left: that unit takes only the new stat cells and sort
+  // attributes. The OOB hooks carry no request, so beforeSwap marks the fill.
+  var liveSwap = false;
+  document.body.addEventListener('htmx:beforeSwap', function (e) {
+    liveSwap = /^\/sources\/live\b/.test(requestPath(e));
+  });
+  document.body.addEventListener('htmx:afterRequest', function () { liveSwap = false; });
+  document.body.addEventListener('htmx:oobBeforeSwap', function (e) {
+    var unit = e.detail.target;
+    if (!liveSwap || !unit || !unit.matches || !unit.matches('.mg-item[data-src-row]')) return;
+    if (!unit.querySelector(':scope > .mg-ed')) return;
+    e.detail.shouldSwap = false;
+    var next = e.detail.fragment && e.detail.fragment.querySelector('[data-src-row]');
+    if (!next) return;
+    ['vol', 'sig'].forEach(function (k) {
+      var cur = unit.querySelector('.mg-c--' + k), fresh = next.querySelector('.mg-c--' + k);
+      if (cur && fresh) cur.replaceWith(fresh);
+    });
+    ['perweek', 'signal', 'last'].forEach(function (k) { unit.dataset[k] = next.dataset[k]; });
+  });
+  // The vol cell sent alone for an open row carries its sort attributes.
+  document.body.addEventListener('htmx:oobAfterSwap', function (e) {
+    var cell = e.target;
+    var unit = cell && cell.matches && cell.matches('.mg-c--vol[data-perweek]') && cell.closest('[data-src-row]');
+    if (!unit) return;
+    ['perweek', 'signal', 'last'].forEach(function (k) {
+      unit.dataset[k] = cell.dataset[k];
+      delete cell.dataset[k];
+    });
+  });
   // A live refresh swaps rows in out of band; the filters and search apply to
   // them the same way.
   document.body.addEventListener('htmx:oobAfterSwap', function (e) { if (!ignorable(e)) refresh(); });

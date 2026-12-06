@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -591,4 +592,30 @@ func TestManageFillReachesRowsAndOpenFacts(t *testing.T) {
 	wantAttrs(t, "Beta row", tagWith(t, fill, "id", "src-"+beta), map[string]string{"hx-swap-oob": "true"})
 	mustContain(t, "fill", fill, "per week", "read, ")
 	mustNotContain(t, "fill", fill, `id="ed-`+alpha+`"`, `id="src-`+alpha+`"`, "data-stats-pending", "mg-statsnote")
+}
+
+func TestManageFillOfOpenRowSendsCellsNotTheRow(t *testing.T) {
+	w, db := overviewSectionsWeb(t)
+	alpha, beta := feedID(t, db, "Alpha"), feedID(t, db, "Beta")
+
+	cold := get(t, w, "/sources/manage?feed="+alpha)
+	mustContain(t, "cold manage", cold, `id="ed-`+alpha+`"`, `id="vol-`+alpha+`"`, `id="sig-`+alpha+`"`)
+	if n := strings.Count(cold, "data-stats-pending"); n < 2 {
+		t.Fatalf("cold manage has %d placeholders, want the open row's too", n)
+	}
+
+	fill := get(t, w, "/sources/live?page=manage&open="+alpha)
+	wantAttrs(t, "vol", tagWith(t, fill, "id", "vol-"+alpha), map[string]string{
+		"hx-swap-oob": "true", "data-perweek": "3.375", "data-signal": "80",
+	})
+	if _, ok := tagWith(t, fill, "id", "vol-"+alpha)["data-last"]; !ok {
+		t.Error("vol cell lacks the last-item sort attribute")
+	}
+	wantAttrs(t, "sig", tagWith(t, fill, "id", "sig-"+alpha), map[string]string{"hx-swap-oob": "true"})
+	wantAttrs(t, "Beta row", tagWith(t, fill, "id", "src-"+beta), map[string]string{"hx-swap-oob": "true"})
+	mustNotContain(t, "fill", fill, `id="src-`+alpha+`"`, `id="ed-`+alpha+`"`, "data-stats-pending")
+	mustContain(t, "fill", fill, `id="facts-`+alpha+`"`)
+	if strings.Contains(fill, `id="vol-`+beta+`" hx-swap-oob`) {
+		t.Error("a row sent whole also sent its cells")
+	}
 }

@@ -42,20 +42,8 @@
         {{else}}<span class="sh-hint">none</span>{{end}}
       </div>
 
-      <div class="mg-c mg-c--vol">
-        <span class="mg-k">Stored / week</span>
-        {{if eq .State "never"}}<span class="mg-vol"><b>0</b></span>
-        {{else if .Stats.Pending}}<span class="sk sk--cell" role="status" aria-label="Loading stored items per week" data-stats-pending></span>
-        {{else}}<span class="mg-vol"><b>{{.Stats.PerWeekText}}</b></span>{{end}}
-      </div>
-
-      <div class="mg-c mg-c--sig">
-        <span class="mg-k">Signal {{tier "atleastIcon"}}</span>
-        {{if eq .State "never"}}<span class="sh-hint">No data yet</span>
-        {{else if .Stats.Pending}}<span class="sk sk--cell" role="status" aria-label="Loading signal" data-stats-pending></span>
-        {{else if not .Stats.Sig.Enough}}<span class="sh-hint" title="{{.SigTitle}}">Not enough data</span>
-        {{else}}<span class="mg-sig" title="{{.SigTitle}}"><b>{{.Stats.Sig.Pct}}%</b>{{template "tierBar" .Stats.Sig.Bar}}</span>{{end}}
-      </div>
+      <div class="mg-c mg-c--vol" id="vol-{{.ID}}">{{template "sourceVolBody" .}}</div>
+      <div class="mg-c mg-c--sig" id="sig-{{.ID}}">{{template "sourceSigBody" .}}</div>
     </div>
 
     <div class="mg-c mg-c--tog">
@@ -91,3 +79,23 @@
 {{/* The answer to a one-source request: the unit, then the page-level updates a
      mutation owes. */}}
 {{define "sourceUnit"}}{{template "sourceItem" .Unit}}{{template "sourceOOB" .}}{{end}}
+
+{{/* The stat cells have ids so a live fill can replace them alone in a row whose
+     editor is open (sourceStatCells); the vol cell then carries the row's sort
+     attributes, which static/js/sources.js moves onto the unit. */}}
+{{define "sourceVolBody"}}
+    <span class="mg-k">Stored / week</span>
+    {{if eq .State "never"}}<span class="mg-vol"><b>0</b></span>
+    {{else if .Stats.Pending}}<span class="sk sk--cell" role="status" aria-label="Loading stored items per week" data-stats-pending></span>
+    {{else}}<span class="mg-vol"><b>{{.Stats.PerWeekText}}</b></span>{{end}}
+{{end}}
+
+{{define "sourceSigBody"}}
+    <span class="mg-k">Signal {{tier "atleastIcon"}}</span>
+    {{if eq .State "never"}}<span class="sh-hint">No data yet</span>
+    {{else if .Stats.Pending}}<span class="sk sk--cell" role="status" aria-label="Loading signal" data-stats-pending></span>
+    {{else if not .Stats.Sig.Enough}}<span class="sh-hint" title="{{.SigTitle}}">Not enough data</span>
+    {{else}}<span class="mg-sig" title="{{.SigTitle}}"><b>{{.Stats.Sig.Pct}}%</b>{{template "tierBar" .Stats.Sig.Bar}}</span>{{end}}
+{{end}}
+
+{{define "sourceStatCells"}}<div class="mg-c mg-c--vol" id="vol-{{.ID}}" hx-swap-oob="true" data-perweek="{{.PerWeekAttr}}" data-signal="{{.SignalAttr}}" data-last="{{.LastAttr}}">{{template "sourceVolBody" .}}</div><div class="mg-c mg-c--sig" id="sig-{{.ID}}" hx-swap-oob="true">{{template "sourceSigBody" .}}</div>{{end}}

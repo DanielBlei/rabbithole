@@ -5932,6 +5932,7 @@ a.navrail__item--cmd{text-decoration:none;}
 .brief__url{margin:2px 0 0;color:var(--text-dim);font-size:.8em;overflow-wrap:anywhere;}
 /* --- Story clusters ------------------------------------------------------ */
 .story-group{margin-bottom:14px;}
+.pane__body .row--filtered,.pane__body .story-group:has(> .row--filtered){display:none;}
 .story-group>.row{margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0;}
 .story-group--single>.row{margin-bottom:14px;border-radius:14px;}
 .story-group__more{

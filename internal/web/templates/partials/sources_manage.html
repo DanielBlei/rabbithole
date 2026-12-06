@@ -226,6 +226,6 @@
 {{/* The answer to a refresh after an ingestion run starts or ends: the status
      block and counts, the running note, and every row that has no open editor,
      all out of band so an editor in progress is never swapped. */}}
-{{define "sourceLiveManage"}}{{template "sourceOOB" .}}{{template "ingestNote" .LiveNote}}{{range .Rows}}{{if .OOB}}{{template "sourceItem" .}}{{end}}{{end}}{{range .Facts}}{{template "sourceFacts" .}}{{end}}{{end}}
+{{define "sourceLiveManage"}}{{template "sourceOOB" .}}{{template "ingestNote" .LiveNote}}{{range .Rows}}{{if .OOB}}{{template "sourceItem" .}}{{end}}{{end}}{{range .StatRows}}{{template "sourceStatCells" .}}{{end}}{{range .Facts}}{{template "sourceFacts" .}}{{end}}{{end}}
 
 {{define "sourceOOB"}}{{if .Counts.OOB}}{{template "sourceSummary" .Counts}}{{template "sourcesAttention" .Attention}}{{template "listbox" .Counts.ViewMenu}}{{template "sourceTagBox" .}}{{template "sourceNavBadge" .Counts}}{{end}}{{end}}

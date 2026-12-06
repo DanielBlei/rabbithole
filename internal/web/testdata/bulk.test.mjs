@@ -26,6 +26,7 @@ function slice(source, from, to) {
   return source.slice(start, end);
 }
 const filterSource = slice(feedSource, 'var rangeSubmit;', "// The score band's two thumbs");
+const listSource = slice(feedSource, 'var feedList', '(function(){\n  // After a seen/hide mutation');
 const leaveSource = slice(feedSource, '(function(){\n  // After a seen/hide mutation');
 
 class FakeClassList {
@@ -179,6 +180,7 @@ class FakeElement extends EventTarget {
   }
 
   insertBefore(node, before) {
+    if (node.parentNode) node.remove();
     node.parentNode = this;
     const at = before ? this.children.indexOf(before) : -1;
     if (at < 0) this.children.push(node);
@@ -366,8 +368,10 @@ function makeRow(document, spec) {
     el('div', { class: 'line1' }),
     el('div', { class: 'toggles' }, [
       el('input', { type: 'radio', class: 'tg-radio-note' }),
-      el('input', { type: 'checkbox', class: 'note-toggle' }),
-      el('textarea', { class: 'note-input', value: spec.note || '' }),
+      ...(spec.lazy ? [] : [
+        el('input', { type: 'checkbox', class: 'note-toggle' }),
+        el('textarea', { class: 'note-input', value: spec.note || '' }),
+      ]),
     ]),
     el('button', { type: 'button', class: 'bookmark' }),
   ]);
@@ -474,6 +478,7 @@ function loadBulk(dom, { before } = {}) {
     feedSearch: { apply: () => { seen.search++; } },
     feedPager: { sync: () => { seen.pager++; } },
     CustomEvent: FakeCustomEvent,
+    Event: FakeEvent,
     Date: { now: () => state.now },
     URLSearchParams,
     MutationObserver: class {
@@ -484,6 +489,7 @@ function loadBulk(dom, { before } = {}) {
     clearTimeout: (id) => { seen.timers.delete(id); },
   };
   vm.createContext(context);
+  vm.runInContext(listSource, context, { filename: 'feed.js' });
   vm.runInContext(bulkSource, context, { filename: 'bulk.js' });
   const expire = () => { for (const [id, fn] of [...seen.timers]) { seen.timers.delete(id); fn(); } };
   const wait = (ms = 500) => { state.now += ms; };
@@ -1057,6 +1063,132 @@ test('a row leaving takes the next page\'s first row into the gap and refreshes 
   await tick();
   assert.deepEqual(dom.body.querySelectorAll('.row').map((row) => row.dataset.id), ['b', 'c']);
   assert.equal(synced.length, 1);
+});
+
+// holdFeed makes every list read wait until the test answers it.
+function holdFeed(app) {
+  const reads = [];
+  app.context.fetchFeed = () => new Promise((resolve) => reads.push(resolve));
+  return reads;
+}
+
+test('a refill read that a newer read has overtaken is dropped', async () => {
+  const dom = buildDOM([{ id: 'a' }, { id: 'b' }, { id: 'c' }], { matching: 40 });
+  const app = loadBulk(dom);
+  const synced = [];
+  app.context.feedPager = { sync: (doc) => { synced.push(doc); } };
+  const leave = withLeaving(app, dom);
+  app.context.feedPager = { sync: (doc) => { synced.push(doc); } };
+  const reads = holdFeed(app);
+  dom.document.body.append(element(dom.document, 'input', { name: 'unread' }));
+  dom.document.querySelector('input[name="unread"]').checked = true;
+  const [a, b] = [dom.rows.a, dom.rows.b];
+
+  leave(a);
+  leave(b);
+  assert.equal(reads.length, 2);
+  reads[1](buildDOM([{ id: 'c' }, { id: 'd' }, { id: 'e' }], { matching: 38 }).document);
+  await tick();
+  reads[0](buildDOM([{ id: 'b' }, { id: 'c' }, { id: 'd' }], { matching: 39 }).document);
+  await tick();
+  assert.deepEqual(dom.body.querySelectorAll('.row').map((row) => row.dataset.id), ['c', 'd', 'e']);
+  assert.equal(dom.pane.dataset.matching, '38');
+  assert.equal(synced.length, 1);
+});
+
+test('a bulk reload outdates a refill read in flight', async () => {
+  const dom = buildDOM([{ id: 'a' }, { id: 'b' }], { matching: 9 });
+  const app = loadBulk(dom);
+  const leave = withLeaving(app, dom);
+  const reads = holdFeed(app);
+  dom.document.body.append(element(dom.document, 'input', { name: 'unread' }));
+  dom.document.querySelector('input[name="unread"]').checked = true;
+  leave(dom.rows.a);
+  const refill = reads[0];
+  vm.runInContext('feedList.take()', app.context);
+  refill(buildDOM([{ id: 'b' }, { id: 'z' }], { matching: 9 }).document);
+  await tick();
+  assert.deepEqual(dom.body.querySelectorAll('.row').map((row) => row.dataset.id), ['b']);
+});
+
+test('a refill makes the page the server\'s units in the server\'s order', async () => {
+  const dom = buildDOM([{ id: 'a', members: ['m1'] }, { id: 'b' }, { id: 'c' }, { id: 'old' }], { matching: 40 });
+  const app = loadBulk(dom);
+  const leave = withLeaving(app, dom);
+  dom.document.body.append(element(dom.document, 'input', { name: 'unread' }));
+  dom.document.querySelector('input[name="unread"]').checked = true;
+  const typed = dom.rows.a.querySelector('.note-input');
+  typed.value = 'draft';
+  const keptC = dom.rows.c;
+  const keptA = dom.rows.a.parentNode;
+  app.state.next = buildDOM([
+    { id: 'y' }, { id: 'a', members: ['m1', 'm2'] }, { id: 'c' }, { id: 'd' },
+  ], { matching: 39 });
+
+  leave(dom.rows.b);
+  await tick();
+  const units = dom.body.children;
+  assert.deepEqual(units.map((unit) => (unit.dataset.id || unit.querySelector('.row').dataset.id)), ['y', 'a', 'c', 'd']);
+  assert.equal(dom.body.querySelectorAll('.row').length, 4, 'never more than the server sent');
+  assert.equal(units[1], keptA, 'a surviving group keeps its node');
+  assert.equal(units[1].querySelector('.note-input').value, 'draft');
+  assert.deepEqual(units[1].querySelectorAll('.story-group__list li').map((li) => li.getAttribute('data-id')), ['m1', 'm2']);
+  assert.equal(units[2], keptC);
+  assert.equal(app.seen.search, 1, 'the typed search is applied to the new rows');
+  assert.equal(dom.pane.dataset.matching, '39');
+});
+
+test('a refill drops units the server no longer sends and turns a lone row into a group', async () => {
+  const dom = buildDOM([{ id: 'a' }, { id: 'b' }, { id: 'c' }], { matching: 3 });
+  const app = loadBulk(dom);
+  const leave = withLeaving(app, dom);
+  dom.document.body.append(element(dom.document, 'input', { name: 'unread' }));
+  dom.document.querySelector('input[name="unread"]').checked = true;
+  app.state.next = buildDOM([{ id: 'c', members: ['b'] }], { matching: 2 });
+  leave(dom.rows.a);
+  await tick();
+  assert.deepEqual(dom.body.children.map((unit) => unit.classList.contains('story-group')), [true]);
+  assert.deepEqual(dom.body.querySelectorAll('.row').map((row) => row.dataset.id), ['c']);
+});
+
+test('rows the search preview hides stay hidden and out of Page', () => {
+  assert.match(styles, /\.pane__body \.row--filtered,\.pane__body \.story-group:has\(> \.row--filtered\)\{display:none;\}/);
+  const { dom } = started([{ id: 'a' }, { id: 'b', members: ['m'] }]);
+  dom.rows.b.classList.add('row--filtered');
+  dom.document.flushMutations();
+  dom.page.click();
+  assert.equal(dom.count.textContent, '1 selected');
+  assert.equal(boxOf(dom.rows.b).checked, false);
+  assert.equal(dom.pageN.textContent, '1');
+});
+
+test('a draft for a row whose note editor has not loaded survives a second reload and lands when it loads', async () => {
+  const { dom, queue, state, run } = started([{ id: 'a', note: 'saved' }, { id: 'b' }]);
+  dom.rows.a.querySelector('.note-input').value = 'half typed';
+  dom.rows.a.querySelector('.note-toggle').checked = true;
+  state.next = buildDOM([{ id: 'a', lazy: true }, { id: 'b' }]);
+  check(dom.rows.b);
+  run('seen');
+  queue.respond(0, { changed: 1 });
+  await tick();
+  const firstLoad = dom.body.querySelectorAll('.row')[0];
+  assert.equal(firstLoad.querySelector('.note-input'), null);
+
+  state.next = buildDOM([{ id: 'a', lazy: true }, { id: 'b' }]);
+  check(dom.body.querySelectorAll('.row')[1]);
+  run('seen');
+  queue.respond(1, { changed: 1 });
+  await tick();
+  const second = dom.body.querySelectorAll('.row')[0];
+  assert.notEqual(second, firstLoad);
+
+  // The editor arrives in the row now in the list, not the one replaced.
+  const toggles = second.querySelector('.toggles');
+  toggles.append(element(dom.document, 'input', { type: 'checkbox', class: 'note-toggle' }));
+  toggles.append(element(dom.document, 'textarea', { class: 'note-input', value: 'saved' }));
+  fire(toggles, 'htmx:afterSwap');
+  assert.equal(second.querySelector('.note-input').value, 'half typed');
+  assert.equal(second.querySelector('.note-toggle').checked, true);
 });
 
 test('the question warns of an unsaved note on a selected row only', () => {

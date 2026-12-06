@@ -81,6 +81,9 @@ type sourcesData struct {
 	// Facts are sent out of band with a live refresh so stats fill in without
 	// swapping an open editor.
 	Facts []*sideData
+	// StatRows are the rows whose editors are open: a live refresh sends their
+	// stat cells alone.
+	StatRows []feedRowData
 	// Unit is set on a one-source response: the row to render, with its editor
 	// when open.
 	Unit *feedRowData
@@ -333,6 +336,7 @@ func (s *Web) handleSourcesLive(w http.ResponseWriter, r *http.Request) {
 				side := row.side(data.health[row.ID], now)
 				side.OOB = true
 				data.Facts = append(data.Facts, side)
+				data.StatRows = append(data.StatRows, *row)
 			}
 		}
 	}

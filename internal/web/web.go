@@ -789,11 +789,30 @@ func parseFeedQuery(q url.Values) feedQuery {
 // from overflowing.
 const maxSpeculativePage = 10000
 
-// feedPage reads the asked page's rows beside the tally, and again only when the
-// page is past the end.
+// feedPageRetries bounds the re-reads after a write lands between the tally and
+// the page read.
+const feedPageRetries = 2
+
+// feedPage reads the page, and re-reads it when the tally promises rows that the
+// page read did not return.
 func (s *Web) feedPage(
 	ctx context.Context,
 	fq feedQuery,
+) (rows []store.ItemRow, tally store.Tally, page int, err error) {
+	rows, tally, page, err = s.readFeedPage(ctx, fq, true)
+	for i := 0; i < feedPageRetries && err == nil && tally.Count > 0 && len(rows) == 0; i++ {
+		rows, tally, page, err = s.readFeedPage(ctx, fq, false)
+	}
+	return rows, tally, page, err
+}
+
+// readFeedPage reads the asked page's rows beside the tally, and again only when
+// the page is past the end. With speculate unset the rows follow the tally, so
+// the page is clamped to the count just read.
+func (s *Web) readFeedPage(
+	ctx context.Context,
+	fq feedQuery,
+	speculate bool,
 ) (rows []store.ItemRow, tally store.Tally, page int, err error) {
 	if len(fq.filter.Statuses) == 0 {
 		return nil, store.Tally{}, 1, nil
@@ -804,7 +823,7 @@ func (s *Web) feedPage(
 		tally, err = s.db.Tally(ctx, fq.filter, highSignalScore)
 		return err
 	})
-	speculate := fq.page <= maxSpeculativePage
+	speculate = speculate && fq.page <= maxSpeculativePage
 	if speculate {
 		g.do(func(ctx context.Context) (err error) {
 			f := fq.filter
