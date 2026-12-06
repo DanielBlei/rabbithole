@@ -67,7 +67,7 @@ func TestItemsMatchingReturnsEveryMatchPastTheLimit(t *testing.T) {
 
 	reply := getMatching(t, w, "view=1&unread=1")
 	if len(reply.IDs) != 150 {
-		t.Errorf("ids = %d, want all 150 matches, not one page of %d", len(reply.IDs), listLimit)
+		t.Errorf("ids = %d, want all 150 matches, not one page of %d", len(reply.IDs), defaultPageSize)
 	}
 }
 
@@ -184,36 +184,28 @@ func TestItemsBulkRejectsBadRequests(t *testing.T) {
 	}
 }
 
-func TestMatchingCountUsesTheFullMatchSet(t *testing.T) {
+func TestFeedPageCountsTheFullMatchSet(t *testing.T) {
 	w := newTestWeb(t)
 	ctx := context.Background()
 	addWebItems(t, w, 149)
 
 	fq := parseFeedQuery(url.Values{"view": {"1"}, "unread": {"1"}})
-	rows, err := w.db.List(ctx, fq.filter)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(rows) != listLimit {
-		t.Fatalf("page holds %d rows, want a full page of %d", len(rows), listLimit)
-	}
-	if got, err := w.matchingCount(ctx, fq, rows); err != nil || got != 150 {
-		t.Errorf("full page: matching = %d err %v, want 150", got, err)
+	rows, tally, page, err := w.feedPage(ctx, fq)
+	if err != nil || len(rows) != defaultPageSize || tally.Count != 150 || page != 1 {
+		t.Errorf("full page: %d rows, matching %d, page %d, err %v; want %d rows of 150 on page 1",
+			len(rows), tally.Count, page, err, defaultPageSize)
 	}
 
-	short := parseFeedQuery(url.Values{"view": {"1"}, "unread": {"1"}, "search": {"Bulk 1"}})
-	shortRows, err := w.db.List(ctx, short.filter)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	got, err := w.matchingCount(ctx, short, shortRows)
-	if err != nil || got != len(shortRows) {
-		t.Errorf("short page: matching = %d err %v, want the %d rows", got, err, len(shortRows))
+	short := parseFeedQuery(url.Values{"view": {"1"}, "unread": {"1"}, "search": {"Bulk 13"}, "page": {"2"}})
+	shortRows, tally, page, err := w.feedPage(ctx, short)
+	if err != nil || len(shortRows) != 1 || tally.Count != 11 || page != 2 {
+		t.Errorf("short page: %d rows, matching %d, page %d, err %v; want 1 row of 11 on page 2",
+			len(shortRows), tally.Count, page, err)
 	}
 
 	cleared := parseFeedQuery(url.Values{"view": {"1"}})
-	if got, err := w.matchingCount(ctx, cleared, nil); err != nil || got != 0 {
-		t.Errorf("all statuses cleared: matching = %d err %v, want 0", got, err)
+	if rows, tally, _, err := w.feedPage(ctx, cleared); err != nil || tally.Count != 0 || len(rows) != 0 {
+		t.Errorf("all statuses cleared: %d rows, matching = %d err %v, want none", len(rows), tally.Count, err)
 	}
 }
 

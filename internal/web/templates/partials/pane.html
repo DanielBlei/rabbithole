@@ -1,7 +1,6 @@
 {{define "pane"}}
-{{/* data-matching counts every item the filters match, which can exceed the
-     rows rendered below. */}}
-<section class="pane" id="pane" data-limit="{{.ListLimit}}" data-matching="{{.Matching}}">
+{{/* data-matching counts every match, so it can exceed the rendered rows. */}}
+<section class="pane" id="pane" data-matching="{{.Matching}}" data-page="{{.Page}}" data-size="{{.Size}}">
   {{/* The bar reads the view back as the command it is: the prompt, then one
        argument per active filter, each a link to this same feed without it.
        It is the same line however the feed is narrowed — an unfiltered page
@@ -25,6 +24,7 @@
        now that the key words are gone. */}}
   <form class="pane__filters" method="get" action="/feed">
     <input type="hidden" name="view" value="1">
+{{if .SizeKept}}<input type="hidden" name="size" value="{{.Size}}">{{end}}
     {{if .GroupedParam}}<input type="hidden" name="grouped" value="{{.GroupedParam}}">{{end}}
     <div class="seg">
       {{/* Source: multi-select chips in a popmenu rather than a native select, so
@@ -82,10 +82,8 @@
            route, this is for when you're after one specific thing. It is the one
            control with no name to wear: a magnifier names itself.
 
-           Typing filters the loaded rows on the spot (see static/js/feed.js) and
-           Enter submits, which is the same query the other controls run: the page
-           renders at most ListLimit rows, and a search that could only see those
-           would answer "no match" for an item further down the window. */}}
+           Typing filters this page's rows (static/js/feed.js); Enter submits the
+           same server query, which also reaches other pages. */}}
       <div class="filter filter--search">
         <details class="popmenu popmenu--search">
           <summary class="popmenu__btn{{if .FilterSearch}} is-on{{end}}" aria-label="Search title, source or tag" title="Search title, source or tag">
@@ -222,25 +220,19 @@
     {{if .Narrowed}}{{template "filterReset" .}}{{end}}
   </form>
 
-  {{/* Nothing to page through on an empty feed — the pager JS null-guards every
-       button, so leaving it out is a no-op there. */}}
   {{if .Rows}}
   <div class="pane__nav">
     <div class="nav-left">
-      <button class="nav-btn" id="btnFirst" title="Jump to first page">&laquo; first</button>
+      {{if .FirstURL}}<a class="nav-btn" id="btnFirst" href="{{.FirstURL}}" data-pager-link title="Jump to first page">&laquo; first</a>{{else}}<button class="nav-btn" id="btnFirst" disabled title="Jump to first page">&laquo; first</button>{{end}}
       {{/* Select mode, run by static/js/bulk.js. Every word that differs by look
            is written twice and the stylesheet shows one, since the look can
            change under a loaded page. */}}
       <button type="button" class="nav-btn selbtn" data-bulk-toggle aria-pressed="false"><span class="selbtn__off"><span class="say-d">select</span><span class="say-m">Select</span></span><span class="selbtn__on"><span class="say-d">selecting</span><span class="say-m">Selecting</span></span></button>
     </div>
-    <span class="pageinfo" id="pageInfo">
-      {{/* The count is the control: static/js/feed.js writes the numbers into
-           it, and the range is a button that steps the page size. */}}
-      <span data-page-none hidden>no items</span><span data-page-some hidden>items <span class="rowsize"><button type="button" class="rowsize__btn" data-rows-btn></button><span class="rowsize__hint" data-rows-hint aria-hidden="true"></span></span> of <span data-page-total></span><span data-page-cap></span></span>
-    </span>
-    <div class="nav-right">
-      <button class="nav-btn" id="btnPrev">&lsaquo; prev</button>
-      <button class="nav-btn" id="btnNext">next &rsaquo;</button>
+    <span class="pageinfo" id="pageInfo">{{template "pageCount" .}}</span>
+    <div class="nav-right" id="pagerNav">
+      {{if .PrevURL}}<a class="nav-btn" id="btnPrev" href="{{.PrevURL}}" data-pager-link>&lsaquo; prev</a>{{else}}<button type="button" class="nav-btn" id="btnPrev" disabled>&lsaquo; prev</button>{{end}}
+      {{if .NextURL}}<a class="nav-btn" id="btnNext" href="{{.NextURL}}" data-pager-link>next &rsaquo;</a>{{else}}<button type="button" class="nav-btn" id="btnNext" disabled>next &rsaquo;</button>{{end}}
     </div>
   </div>
   {{end}}
@@ -287,21 +279,17 @@
   {{end}}
 </section>
 
-{{/* Second pager, below the frame: the same client-side page state as the one
-     in the bar, reachable from where the reading actually ends. Deliberately
-     outside the pane and quiet — an affordance, not a second control bar. */}}
+{{/* Second pager, deliberately outside the pane frame. */}}
 {{if .Rows}}
-<nav class="pagenav" aria-label="Pagination">
-  <button type="button" class="pagenav__btn" id="btnPrevBottom">&lsaquo; prev</button>
-  <span class="pagenav__info" id="pageInfoBottom">
-      {{/* The count is the control: static/js/feed.js writes the numbers into
-           it, and the range is a button that steps the page size. */}}
-      <span data-page-none hidden>no items</span><span data-page-some hidden>items <span class="rowsize"><button type="button" class="rowsize__btn" data-rows-btn></button><span class="rowsize__hint" data-rows-hint aria-hidden="true"></span></span> of <span data-page-total></span><span data-page-cap></span></span>
-    </span>
-  <button type="button" class="pagenav__btn" id="btnNextBottom">next &rsaquo;</button>
+<nav class="pagenav" id="pagenav" aria-label="Pagination">
+  {{if .PrevURL}}<a class="pagenav__btn" id="btnPrevBottom" href="{{.PrevURL}}" data-pager-link>&lsaquo; prev</a>{{else}}<button type="button" class="pagenav__btn" id="btnPrevBottom" disabled>&lsaquo; prev</button>{{end}}
+  <span class="pagenav__info" id="pageInfoBottom">{{template "pageCount" .}}</span>
+  {{if .NextURL}}<a class="pagenav__btn" id="btnNextBottom" href="{{.NextURL}}" data-pager-link>next &rsaquo;</a>{{else}}<button type="button" class="pagenav__btn" id="btnNextBottom" disabled>next &rsaquo;</button>{{end}}
 </nav>
 {{end}}
 {{end}}
+
+{{define "pageCount"}}items <span class="rowsize"><a class="rowsize__btn" href="{{.SizeURL}}" data-rows-btn data-rows-size="{{.NextSize}}" data-pager-link aria-label="{{.Size}} rows per page, click for {{.NextSize}}">{{.From}}-{{.To}}</a><span class="rowsize__hint" aria-hidden="true">{{.Size}} rows per page &middot; click for {{.NextSize}}</span></span> of {{.Matching}}{{end}}
 
 {{/* The zero-state, rendered in the pane body when a render returns no rows. It
      stays in the terminal's voice — the bunny, the shell line that came back

@@ -1062,6 +1062,9 @@ a.cmd__arg:focus-visible{outline:1px solid var(--accent);outline-offset:3px;bord
 .nav-btn:hover:not(:disabled){color:var(--accent);background:var(--tint);}
 .nav-btn:focus-visible{outline:1px solid var(--accent);outline-offset:2px;}
 .nav-btn:disabled{opacity:.3;cursor:not-allowed;}
+/* Pager steps are links, or buttons at either end, so a link takes the button's box. */
+a.nav-btn,a.pagenav__btn,a.rowsize__btn{text-decoration:none;}
+a.nav-btn,a.pagenav__btn{display:inline-block;box-sizing:border-box;line-height:normal;text-align:center;}
 
 /* Bottom pager: the same controls as the bar's, but outside the pane frame —
    no surface, no border, dim until hovered. It's there for the hand that's

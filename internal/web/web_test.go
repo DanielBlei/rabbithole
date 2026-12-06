@@ -446,7 +446,7 @@ func TestPageDataCmd(t *testing.T) {
 }
 
 // The search control is a real query, not only a client-side filter: search=
-// narrows what the server renders (so an item below the page's row cap is
+// narrows what the server renders (so an item on another page is
 // reachable), and the text comes back in the field it was typed into.
 func TestFeedSearch(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -475,8 +475,8 @@ func TestFeedSearch(t *testing.T) {
 	}
 }
 
-// Rows per page is the pager's own count: the range it names is a button that
-// cycles the page size client-side, so it renders wherever the count does and
+// Rows per page is the pager's own count: the range it names is a link to the
+// same feed at the next page size, so it renders wherever the count does and
 // only when there is something to page.
 func TestFeedPagerRowsControl(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -495,7 +495,7 @@ func TestFeedPagerRowsControl(t *testing.T) {
 	if n := strings.Count(body, "data-rows-btn"); n != 2 {
 		t.Errorf("rows control renders %d times, want one per pager; body=%s", n, body)
 	}
-	if !strings.Contains(body, "data-rows-hint") {
+	if !strings.Contains(body, "rowsize__hint") {
 		t.Error("the rows control has no hint to name the setting it changes")
 	}
 
