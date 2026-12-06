@@ -741,6 +741,7 @@ type ListFilter struct {
 	Bookmarked bool
 	SortBy     string
 	Limit      int
+	Offset     int
 
 	// Search keeps items whose title, source or tags contain this text,
 	// case-insensitively. Free text, unlike Source's exact match.
@@ -931,6 +932,33 @@ func (s *Store) Count(ctx context.Context, filter ListFilter) (int, error) {
 	return n, nil
 }
 
+// Tally holds a sum and a count rather than an average so the types match on
+// both engines; the caller divides.
+type Tally struct {
+	Count, Scored, High, ScoreSum int
+}
+
+// Tally ignores SortBy, Limit and Offset.
+func (s *Store) Tally(ctx context.Context, filter ListFilter, high int) (Tally, error) {
+	if err := filter.validate(); err != nil {
+		return Tally{}, err
+	}
+	where, args := filter.whereClause(s.d)
+	q := "SELECT COUNT(*), COUNT(llm_score)," +
+		" COALESCE(SUM(CASE WHEN llm_score >= ? THEN 1 ELSE 0 END), 0)," +
+		" COALESCE(SUM(llm_score), 0) FROM items"
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
+	}
+	var t Tally
+	err := s.queryRow(ctx, q, append([]any{high}, args...)...).
+		Scan(&t.Count, &t.Scored, &t.High, &t.ScoreSum)
+	if err != nil {
+		return Tally{}, fmt.Errorf("tally items: %w", err)
+	}
+	return t, nil
+}
+
 func (s *Store) List(ctx context.Context, filter ListFilter) ([]ItemRow, error) {
 	if err := filter.validate(); err != nil {
 		return nil, err
@@ -978,6 +1006,10 @@ func (s *Store) listItems(ctx context.Context, filter ListFilter, all bool) ([]I
 	if !all {
 		q += " LIMIT ?"
 		args = append(args, limit)
+		if filter.Offset > 0 {
+			q += " OFFSET ?"
+			args = append(args, filter.Offset)
+		}
 	}
 	rows, err := s.query(ctx, q, args...)
 	if err != nil {

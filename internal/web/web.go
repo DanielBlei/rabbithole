@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,9 +75,59 @@ func ttl(s string) template.HTML {
 	return template.HTML(strings.ReplaceAll(html.EscapeString(s), " ", `<span class="sp"> </span>`))
 }
 
-// listLimit bounds how many rows the digest page pulls per render. The current
-// page paginates this set client-side; real server-side paging is a follow-up.
-const listLimit = 100
+var pageSizes = []int{10, 25, 50}
+
+const defaultPageSize = 10
+
+func pageSize(v string) int {
+	if n, err := strconv.Atoi(v); err == nil && slices.Contains(pageSizes, n) {
+		return n
+	}
+	return defaultPageSize
+}
+
+func nextPageSize(size int) int {
+	i := slices.Index(pageSizes, size)
+	return pageSizes[(i+1)%len(pageSizes)]
+}
+
+func pageNumber(v string) int {
+	if n, err := strconv.Atoi(v); err == nil && n > 1 {
+		return n
+	}
+	return 1
+}
+
+func pageCount(total, size int) int {
+	return max(1, (total+size-1)/size)
+}
+
+func pageURL(q url.Values, page int) string {
+	left := url.Values{}
+	for k, vs := range q {
+		if k != "page" {
+			left[k] = vs
+		}
+	}
+	if page > 1 {
+		left.Set("page", strconv.Itoa(page))
+	}
+	if len(left) == 0 {
+		return "/feed"
+	}
+	return "/feed?" + left.Encode()
+}
+
+func sizeURL(q url.Values, size int) string {
+	left := url.Values{}
+	for k, vs := range q {
+		if k != "page" && k != "size" {
+			left[k] = vs
+		}
+	}
+	left.Set("size", strconv.Itoa(size))
+	return "/feed?" + left.Encode()
+}
 
 // maxSearchLen caps the search control's text. Long enough for a headline,
 // short enough that the query string stays a link someone can share.
@@ -488,14 +539,21 @@ type pageData struct {
 	// Args is the same narrowing as the arguments of the line the pane's title
 	// bar reads, each carrying the URL that drops it. Built from the fields
 	// above, so the bar and the zero-state can't say different things.
-	Args      []cmdArg
-	ListLimit int // listLimit, so the pager can say when the set below is truncated
+	Args []cmdArg
 	// Matching is how many items the status-scoped filter matches, which can
 	// exceed the rows shown. Zero when no status chip is on.
-	Matching int
-	Rows     []rowData
-	Groups   []feedGroup
-	Grouped  bool
+	Matching          int
+	Page, Pages, Size int
+	From, To          int
+	NextSize          int
+	SizeKept          bool // Size is not the default, so the filter form carries it
+	FirstURL          string
+	PrevURL           string
+	NextURL           string
+	SizeURL           string
+	Rows              []rowData
+	Groups            []feedGroup
+	Grouped           bool
 	// GroupedParam is the explicit grouped=0|1 the request carried, so the
 	// filter form can send it back; empty when the setting decides.
 	GroupedParam string
@@ -604,6 +662,9 @@ type feedQuery struct {
 	sort      string
 	search    string
 
+	// page is unclamped until the match count is known.
+	page, size int
+
 	scoreLo, scoreHi int
 	scoreOn          bool
 
@@ -644,6 +705,8 @@ func parseFeedQuery(q url.Values) feedQuery {
 	// the full range means the filter is off, and passing it as bounds would
 	// drop every unscored item from an unfiltered feed.
 	scoreLo, scoreHi, scoreOn := scoreRange(q)
+
+	size := pageSize(q.Get("size"))
 
 	// Source and tag chips: multi-select, OR within each set, AND across them.
 	// Repeated params rather than one comma-joined value, so a feed name with a
@@ -690,7 +753,7 @@ func parseFeedQuery(q url.Values) feedQuery {
 		MinScore:   scoreBound(scoreLo, scoreOn),
 		MaxScore:   scoreBound(scoreHi, scoreOn),
 		SortBy:     sort,
-		Limit:      listLimit,
+		Limit:      size,
 	}
 	pool := filter
 	pool.Statuses = nil
@@ -705,6 +768,8 @@ func parseFeedQuery(q url.Values) feedQuery {
 		to:            to,
 		sort:          sort,
 		search:        search,
+		page:          pageNumber(q.Get("page")),
+		size:          size,
 		scoreLo:       scoreLo,
 		scoreHi:       scoreHi,
 		scoreOn:       scoreOn,
@@ -717,35 +782,38 @@ func parseFeedQuery(q url.Values) feedQuery {
 	}
 }
 
-// matchingCount is how many items the status-scoped filter matches. A short
-// page is the whole match set, so its length is the answer; a full page needs
-// a count, since the list stopped at listLimit.
-func (s *Web) matchingCount(ctx context.Context, fq feedQuery, rows []store.ItemRow) (int, error) {
+// since the stat tiles and the pager both read it.
+func (s *Web) feedPage(
+	ctx context.Context,
+	fq feedQuery,
+) (rows []store.ItemRow, tally store.Tally, page int, err error) {
 	if len(fq.filter.Statuses) == 0 {
-		return 0, nil
+		return nil, store.Tally{}, 1, nil
 	}
-	if len(rows) < listLimit {
-		return len(rows), nil
+	if tally, err = s.db.Tally(ctx, fq.filter, highSignalScore); err != nil {
+		return nil, store.Tally{}, 0, err
 	}
-	return s.db.Count(ctx, fq.filter)
+	page = min(fq.page, pageCount(tally.Count, fq.size))
+	if tally.Count == 0 {
+		return nil, tally, page, nil
+	}
+	f := fq.filter
+	f.Offset = (page - 1) * fq.size
+	if rows, err = s.db.List(ctx, f); err != nil {
+		return nil, store.Tally{}, 0, err
+	}
+	return rows, tally, page, nil
 }
 
 func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	fq := parseFeedQuery(q)
 
-	// Every status chip cleared → nothing to show; skip the query rather than
-	// pass an empty Statuses set, which List reads as "no status filter" (all).
-	var rows []store.ItemRow
-	if len(fq.filter.Statuses) > 0 {
-		got, err := s.db.List(r.Context(), fq.filter)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		rows = got
-	}
-	matching, err := s.matchingCount(r.Context(), fq, rows)
+	// Every status chip cleared means nothing to show, and feedPage skips the
+	// query rather than pass an empty Statuses set, which List reads as "no
+	// status filter" (all).
+	rows, tally, page, err := s.feedPage(r.Context(), fq)
+	matching := tally.Count
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -786,9 +854,8 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 		Chrome:     chrome,
 		PromptUser: s.pagePromptUser(r.Context()),
 		// Every narrowing filter belongs in the pool count: "available" is
-		// how many items the bar's selection matches, which is what the
-		// pager's "first 100 of N" is claiming.
-		Stats:              s.stats(r, rows, len(counts), fq.pool),
+		// how many items the bar's selection matches.
+		Stats:              s.stats(r, tally, len(counts), fq.pool),
 		Matching:           matching,
 		Sources:            pickChips(sourceNames(counts), fq.pickedSources),
 		SourcesPick:        worn(fq.pickedSources, "All"),
@@ -808,7 +875,6 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 		ScorePick:          wornScore(fq.scoreLo, fq.scoreHi, fq.scoreOn),
 		Tags:               pickChips(tagOptions, fq.pickedTags),
 		TagsPick:           worn(fq.pickedTags, "All"),
-		ListLimit:          listLimit,
 		Rows:               items,
 		Groups:             groups,
 		Grouped:            grouped,
@@ -821,6 +887,21 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 	data.Narrowed = data.SourcesPick.On || data.TagsPick.On || data.ViewPick.On ||
 		fq.published != "" || fq.custom || fq.search != "" || fq.scoreOn || fq.sort != store.SortByLatest
 	data.Args = data.args(q)
+	data.Page, data.Size = page, fq.size
+	data.Pages = pageCount(matching, fq.size)
+	data.NextSize = nextPageSize(fq.size)
+	data.SizeKept = fq.size != defaultPageSize
+	data.SizeURL = sizeURL(q, data.NextSize)
+	if len(items) > 0 {
+		data.From = (page-1)*fq.size + 1
+		data.To = data.From + len(items) - 1
+	}
+	if page > 1 {
+		data.FirstURL, data.PrevURL = pageURL(q, 1), pageURL(q, page-1)
+	}
+	if page < data.Pages {
+		data.NextURL = pageURL(q, page+1)
+	}
 	if len(items) == 0 {
 		data.Empty = s.emptyState(r.Context(), chrome.IngNever, data.cmd())
 	}
@@ -1017,6 +1098,7 @@ func dropArg(q url.Values, key, value string, also ...string) string {
 	for _, k := range also {
 		left.Del(k)
 	}
+	left.Del("page")
 	if len(left) == 0 {
 		return "/feed"
 	}
@@ -1180,31 +1262,19 @@ func (s *Web) handleRate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// stats computes the dashboard tiles. UnreadToday is a dedicated count;
-// AvgScore is the mean score over the rows currently shown; SourcesActive is
+// stats computes the dashboard tiles. HighSignal and AvgScore cover every
+// match, not just the page shown. SourcesActive is
 // the number of distinct sources in the store. Available is the total item
 // count under the active source/date selection (pool stat via Store.Count,
-// passed in as countFilter), regardless of triage status. (Rough v1 — refine
-// later.)
-func (s *Web) stats(r *http.Request, rows []store.ItemRow, sourcesActive int, countFilter store.ListFilter) statsData {
-	st := statsData{SourcesActive: sourcesActive, HighThreshold: highSignalScore}
+// passed in as countFilter), regardless of triage status.
+func (s *Web) stats(r *http.Request, t store.Tally, sourcesActive int, countFilter store.ListFilter) statsData {
+	st := statsData{SourcesActive: sourcesActive, HighThreshold: highSignalScore, HighSignal: t.High}
 
 	if n, err := s.db.Count(r.Context(), countFilter); err == nil {
 		st.Available = n
 	}
-
-	var sum, n int
-	for _, row := range rows {
-		if sc, ok := score(row); ok {
-			sum += sc
-			n++
-			if sc >= highSignalScore {
-				st.HighSignal++
-			}
-		}
-	}
-	if n > 0 {
-		st.AvgScore = float64(sum) / float64(n)
+	if t.Scored > 0 {
+		st.AvgScore = float64(t.ScoreSum) / float64(t.Scored)
 	}
 	return st
 }

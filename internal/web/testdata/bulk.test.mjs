@@ -178,6 +178,18 @@ class FakeElement extends EventTarget {
     }
   }
 
+  insertBefore(node, before) {
+    node.parentNode = this;
+    const at = before ? this.children.indexOf(before) : -1;
+    if (at < 0) this.children.push(node);
+    else this.children.splice(at, 0, node);
+  }
+
+  get nextSibling() {
+    const siblings = this.parentNode && this.parentNode.children;
+    return (siblings && siblings[siblings.indexOf(this) + 1]) || null;
+  }
+
   get childNodes() {
     return this.children;
   }
@@ -460,7 +472,7 @@ function loadBulk(dom, { before } = {}) {
     fetch: queue.fetch,
     fetchFeed: async () => { seen.feed++; return state.next.document; },
     feedSearch: { apply: () => { seen.search++; } },
-    feedPager: { render: () => { seen.pager++; } },
+    feedPager: { sync: () => { seen.pager++; } },
     CustomEvent: FakeCustomEvent,
     Date: { now: () => state.now },
     URLSearchParams,
@@ -574,7 +586,7 @@ test('a story lead selects its folded items, and page toggles the units shown', 
   assert.equal(dom.none.hidden, false);
 });
 
-test('the selection survives paging and is cleared by filtering and searching', async (t) => {
+test('the selection survives the search preview and is cleared by filtering and searching', async (t) => {
   const cases = {
     'filter change': (dom) => fire(dom.document, 'feed:refilter'),
     'filter submit': (dom) => fire(dom.form, 'submit'),
@@ -585,7 +597,7 @@ test('the selection survives paging and is cleared by filtering and searching', 
     await t.test(name, () => {
       const { dom } = started([{ id: 'a' }, { id: 'b' }]);
       check(dom.rows.a);
-      dom.rows.a.style.display = 'none';
+      dom.rows.a.classList.add('row--filtered');
       dom.document.flushMutations();
       assert.equal(dom.count.textContent, '1 selected');
       act(dom);
@@ -849,7 +861,7 @@ test('the question says when the selection reaches beyond the page', () => {
   assert.equal(dom.question.textContent, 'hide 2 items?');
   assert.equal(dom.beyond.hidden, true);
   // A selected row goes out of view under the open question.
-  dom.rows.b.style.display = 'none';
+  dom.rows.b.classList.add('row--filtered');
   dom.document.flushMutations();
   assert.equal(dom.beyond.hidden, false);
   assert.equal(dom.status.textContent, 'hide 2 items?, reaches beyond this page');
@@ -1001,7 +1013,7 @@ test('the gesture that asked cannot also apply', () => {
 
 // withLeaving runs feed.js's row-leaves-view code beside bulk.js.
 function withLeaving(app, dom) {
-  Object.assign(app.context, { feedPager: { render: () => {} }, requestAnimationFrame: () => {}, performance: { now: () => 0 } });
+  Object.assign(app.context, { feedPager: { sync: () => {} }, requestAnimationFrame: () => {}, performance: { now: () => 0 } });
   app.window.matchMedia = () => ({ matches: true });
   vm.runInContext(leaveSource, app.context, { filename: 'feed.js' });
   return (row) => {
@@ -1025,19 +1037,26 @@ test('a row leaving on its own action drops out of the counts and the selection'
   leave(dom.rows.a);
   assert.equal(dom.rows.a.parentNode, null);
   assert.equal(dom.pane.dataset.matching, '239');
-  assert.equal(dom.pane.dataset.left, '1');
   assert.equal(dom.count.textContent, '2 selected');
   assert.equal(dom.allN.textContent, '2');
   dom.all.click();
   assert.equal(dom.allN.textContent, '239');
 });
 
-test('the pager cap allows for rows that have left', () => {
-  const context = {};
-  vm.createContext(context);
-  vm.runInContext(slice(feedSource, 'function loadedLimit', '// Mockup-era client-side pagination'), context);
-  assert.equal(context.loadedLimit({ dataset: { limit: '100' } }), 100);
-  assert.equal(context.loadedLimit({ dataset: { limit: '100', left: '2' } }), 98);
+test('a row leaving takes the next page\'s first row into the gap and refreshes the pager', async () => {
+  const dom = buildDOM([{ id: 'a' }, { id: 'b' }], { matching: 240 });
+  const app = loadBulk(dom);
+  const synced = [];
+  app.context.feedPager = { sync: (doc) => { synced.push(doc); } };
+  const leave = withLeaving(app, dom);
+  app.context.feedPager = { sync: (doc) => { synced.push(doc); } };
+  app.state.next = buildDOM([{ id: 'b' }, { id: 'c' }], { matching: 239 });
+  dom.document.body.append(element(dom.document, 'input', { name: 'unread' }));
+  dom.document.querySelector('input[name="unread"]').checked = true;
+  leave(dom.rows.a);
+  await tick();
+  assert.deepEqual(dom.body.querySelectorAll('.row').map((row) => row.dataset.id), ['b', 'c']);
+  assert.equal(synced.length, 1);
 });
 
 test('the question warns of an unsaved note on a selected row only', () => {

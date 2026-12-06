@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Rabbit Hole Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// The feed's select mode and its dock. The selection is a set of item ids, so
-// it outlives paging; what a row shows is written from the set on every render.
+// The feed's select mode and its dock. The selection is a set of item ids that
+// lasts as long as the page; "all" reaches the matches on every page.
 (function(){
   var pane = document.getElementById('pane');
   var dock = pane && pane.querySelector('[data-bulk-dock]');
@@ -48,8 +48,7 @@
 
   function shownRows(){
     return rows().filter(function(row){
-      if (row.classList.contains('row--filtered')) return false;
-      return (row.closest('.story-group') || row).style.display !== 'none';
+      return !row.classList.contains('row--filtered');
     });
   }
 
@@ -265,14 +264,13 @@
         if (tab) tab.checked = draft.shown;
       });
       pane.dataset.matching = nextPane.dataset.matching;
-      pane.dataset.left = '0';
       ['statTotal', 'statHigh', 'statAvg'].forEach(function(id){
         var cur = document.getElementById(id), next = doc.getElementById(id);
         if (cur && next) cur.textContent = next.textContent;
       });
       if (window.htmx) htmx.process(body);
       feedSearch.apply();
-      feedPager.render();
+      feedPager.sync(doc);
     });
   }
 
@@ -465,8 +463,6 @@
     });
   });
 
-  // Rows arrive from htmx swaps, regrouping and reloads, and the pager and the
-  // search preview hide them: each is a reason to write the state again.
-  new MutationObserver(render).observe(body, {childList: true, attributes: true, attributeFilter: ['class', 'style'], subtree: true});
+  new MutationObserver(render).observe(body, {childList: true, attributes: true, attributeFilter: ['class'], subtree: true});
   render();
 })();

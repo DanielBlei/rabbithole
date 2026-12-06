@@ -846,6 +846,47 @@ func TestTagsKeepsFirstRecordedCase(t *testing.T) {
 	})
 }
 
+func TestListOffsetPagesTheSortedResult(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+
+	items := make([]feeds.Item, 25)
+	for i := range items {
+		id := fmt.Sprintf("%02d", i)
+		items[i] = feeds.Item{ID: id, Source: "S", Title: id, Link: "https://x/" + id}
+	}
+	if err := db.Record(ctx, items, nil, time.Now()); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+
+	all, err := db.List(ctx, ListFilter{SortBy: SortByOldest, Limit: 25})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var seen []string
+	for offset := 0; offset < 30; offset += 10 {
+		page, err := db.List(ctx, ListFilter{SortBy: SortByOldest, Limit: 10, Offset: offset})
+		if err != nil {
+			t.Fatalf("List offset %d: %v", offset, err)
+		}
+		wantLen := min(10, max(0, 25-offset))
+		if len(page) != wantLen {
+			t.Errorf("offset %d: %d rows, want %d", offset, len(page), wantLen)
+		}
+		for _, row := range page {
+			seen = append(seen, row.ID)
+		}
+	}
+	if len(seen) != len(all) {
+		t.Fatalf("pages held %d rows, want %d", len(seen), len(all))
+	}
+	for i, row := range all {
+		if seen[i] != row.ID {
+			t.Errorf("row %d: page order has %s, full order has %s", i, seen[i], row.ID)
+		}
+	}
+}
+
 func TestListLimitClamp(t *testing.T) {
 	db := openTestStore(t)
 	ctx := context.Background()
@@ -1154,5 +1195,61 @@ func TestCountExcludeDemo(t *testing.T) {
 	real, err := db.Count(ctx, ListFilter{ExcludeDemo: true})
 	if err != nil || real != 1 {
 		t.Errorf("Count(ExcludeDemo) = %d, err %v; want 1", real, err)
+	}
+}
+
+func TestTally(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+
+	entry := func(id, source string, score int) DigestEntry {
+		return DigestEntry{
+			Item:  feeds.Item{ID: id, Source: source, Title: id, Link: "https://x/" + id},
+			Score: score,
+		}
+	}
+	scored := []DigestEntry{entry("a", "S1", 9), entry("b", "S1", 7), entry("c", "S2", 3), entry("d", "S2", 8)}
+	unscored := []feeds.Item{{ID: "e", Source: "S1", Title: "e", Link: "https://x/e"}}
+	all := append([]feeds.Item{}, unscored...)
+	for _, e := range scored {
+		all = append(all, e.Item)
+	}
+	if err := db.Record(ctx, all, scored, time.Now()); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	read := StatusRead
+	if err := db.UpdateUserState(ctx, "https://x/d", UserPatch{Status: &read}); err != nil {
+		t.Fatalf("UpdateUserState: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		filter ListFilter
+		want   Tally
+	}{
+		{"everything", ListFilter{}, Tally{Count: 5, Scored: 4, High: 3, ScoreSum: 27}},
+		{"by source", ListFilter{Source: "S1"}, Tally{Count: 3, Scored: 2, High: 2, ScoreSum: 16}},
+		{"by status", ListFilter{Status: StatusRead}, Tally{Count: 1, Scored: 1, High: 1, ScoreSum: 8}},
+		{"unscored only", ListFilter{Search: "e"}, Tally{Count: 1}},
+		{"nothing", ListFilter{Source: "none"}, Tally{}},
+		{
+			"limit and offset ignored",
+			ListFilter{Limit: 1, Offset: 3},
+			Tally{Count: 5, Scored: 4, High: 3, ScoreSum: 27},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := db.Tally(ctx, tt.filter, 7)
+			if err != nil {
+				t.Fatalf("Tally: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("Tally = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+	if _, err := db.Tally(ctx, ListFilter{Status: "bogus"}, 7); err == nil {
+		t.Error("Tally with an invalid status: error = nil")
 	}
 }

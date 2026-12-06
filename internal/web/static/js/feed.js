@@ -1,4 +1,4 @@
-// The feed page: the filter bar, the search preview, the interim pager, and the
+// The feed page: the filter bar, the search preview, the pager, and the
 // row-leaves-view animation.
 
 // The filter bar has no submit button — every control submits on change, and
@@ -180,122 +180,50 @@ window.scoreRange = (function(){
   return { paint: paint };
 })();
 
-// How many items a cut-off render holds: the server's cap, less the rows that
-// have since left the view.
-function loadedLimit(pane){
-  return parseInt(pane.dataset.limit, 10) - (parseInt(pane.dataset.left, 10) || 0);
-}
-
-// Mockup-era client-side pagination, kept only so this page is interactive to
-// evaluate. Replaced by real server-side after/before/limit paging + htmx once
-// backend work starts — see .claude/frontend-goals.md. Global (not in an IIFE)
-// so the tag filter and the row-leave animation can re-render it.
+// Global so the bulk dock can call sync after an action.
 var feedPager = (function(){
-  // The sizes the count cycles through. Three is what a cycle can carry before
-  // stepping to the one you want becomes a chore.
+  var DEFAULT = 10;
   var SIZES = [10, 25, 50];
-  // Per browser, beside the clock and font prefs: how much lands at once is
-  // about the reader, not about this feed, and the server renders the same
-  // rows either way.
-  var size = (function(){
-    var saved = parseInt(localStorage.getItem('feed.rows'), 10);
-    return SIZES.indexOf(saved) === -1 ? SIZES[0] : saved;
-  })();
-  var page = 1;
+  // The URL's size wins over the saved one, so a shared link shows what its sender saw.
+  var KEY = 'feed.rows';
+  var PARTS = ['btnFirst', 'pageInfo', 'pagerNav', 'pagenav'];
 
-  var pane = document.getElementById('pane');
-  var btnFirst = document.getElementById('btnFirst');
-  var tops = [document.getElementById('btnPrev'), document.getElementById('btnNext')];
-  var bottoms = [document.getElementById('btnPrevBottom'), document.getElementById('btnNextBottom')];
-  var infos = [document.getElementById('pageInfo'), document.getElementById('pageInfoBottom')];
-
-  // Read the DOM on every render rather than caching a row list: rows leave
-  // (a mutation moved one out of the active view) and come back replaced by
-  // htmx swaps, and a swapped-in row arrives without the display the pager
-  // had set on the element it replaced.
-  function unit(row){ return row.closest('.story-group') || row; }
-  function allRows(){ return Array.prototype.slice.call(document.querySelectorAll('.pane__body .row')); }
-
-  function render(){
-    var rows = allRows();
-    // The pager works over what the tag filter leaves in play, so paging and
-    // filtering compose: 30 rows filtered down to 12 is two pages, not three
-    // with gaps.
-    var shown = rows.filter(function(row){ return !row.classList.contains('row--filtered'); });
-    var total = shown.length;
-    var totalPages = Math.max(1, Math.ceil(total / size));
-    if (page > totalPages) page = totalPages;
-    var start = (page - 1) * size;
-    var end = Math.min(start + size, total);
-
-    // A grouped row hides with its wrapper, so the related list and the gap
-    // go with the representative.
-    rows.forEach(function(row){ unit(row).style.display = 'none'; });
-    shown.forEach(function(row, i){
-      if (i >= start && i < end) unit(row).style.display = '';
-    });
-
-    // The server caps the render at listLimit, so say when there are matches
-    // below the fold that no amount of paging will reach.
-    var limit = loadedLimit(pane);
-    var matching = parseInt(pane.dataset.matching, 10);
-    var cap = rows.length >= limit && matching > rows.length ? ' · first ' + limit + ' of ' + matching : '';
-    var next = SIZES[(SIZES.indexOf(size) + 1) % SIZES.length];
-    // The range names the page you are on, which is the size only on page one
-    // and only while the page is full: at 50 of 46 items it reads 1-46. So the
-    // hint is what names the setting.
-    var says = size + ' rows per page';
-    infos.forEach(function(el){
-      if (!el) return;
-      var none = el.querySelector('[data-page-none]');
-      var some = el.querySelector('[data-page-some]');
-      if (none) none.hidden = total !== 0;
-      if (!some) return;
-      some.hidden = total === 0;
-      if (total === 0) return;
-      el.querySelector('[data-rows-btn]').textContent = (start + 1) + '–' + end;
-      el.querySelector('[data-rows-btn]').setAttribute('aria-label', says + ', click for ' + next);
-      el.querySelector('[data-rows-hint]').textContent = says + ' · click for ' + next;
-      el.querySelector('[data-page-total]').textContent = total;
-      el.querySelector('[data-page-cap]').textContent = cap;
-    });
-    if (btnFirst) btnFirst.disabled = page === 1;
-    tops.concat(bottoms).forEach(function(btn, i){
-      if (btn) btn.disabled = (i % 2 === 0) ? page === 1 : page === totalPages;
-    });
+  var params = new URLSearchParams(window.location.search);
+  var saved = parseInt(localStorage.getItem(KEY), 10);
+  if (!params.has('size') && saved !== DEFAULT && SIZES.indexOf(saved) !== -1){
+    params.set('size', saved);
+    window.location.replace(window.location.pathname + '?' + params.toString());
   }
 
-  function goTo(target){
-    page = Math.max(1, target);
-    render();
-    var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    pane.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  document.addEventListener('click', function(e){
+    var link = e.target.closest && e.target.closest('[data-rows-btn]');
+    if (link) localStorage.setItem(KEY, link.dataset.rowsSize);
+  });
+
+  document.addEventListener('click', function(e){
+    var link = e.target.closest && e.target.closest('[data-pager-link]');
+    if (link && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) announceRefilter();
+  });
+
+  // The server clamps a page past the end, so the address follows when the page differs.
+  function sync(doc){
+    var pane = document.getElementById('pane');
+    var next = doc.getElementById('pane');
+    if (!pane || !next) return;
+    PARTS.forEach(function(id){
+      var cur = document.getElementById(id), fresh = doc.getElementById(id);
+      if (cur && fresh) cur.replaceWith(document.importNode(fresh, true));
+    });
+    if (next.dataset.page !== pane.dataset.page){
+      var url = new URL(window.location.href);
+      if (next.dataset.page === '1') url.searchParams.delete('page');
+      else url.searchParams.set('page', next.dataset.page);
+      window.history.replaceState(null, '', url);
+    }
+    pane.dataset.page = next.dataset.page;
   }
 
-  // Back to the first page without the scroll goTo does: for filtering that
-  // happens while you type, being yanked to the top of the pane on every
-  // keystroke is worse than not moving at all.
-  function reset(){ page = 1; render(); }
-
-  // The count is the control. Clicking the range it names steps the page size
-  // and puts you back on page one, the way a filter change does — paging is
-  // over a set that just changed shape, so where you were doesn't survive it.
-  document.querySelectorAll('[data-rows-btn]').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      size = SIZES[(SIZES.indexOf(size) + 1) % SIZES.length];
-      localStorage.setItem('feed.rows', size);
-      page = 1;
-      render();
-    });
-  });
-
-  if (btnFirst) btnFirst.addEventListener('click', function(){ goTo(1); });
-  tops.concat(bottoms).forEach(function(btn, i){
-    if (btn) btn.addEventListener('click', function(){ goTo(page + (i % 2 === 0 ? -1 : 1)); });
-  });
-
-  render();
-  return { render: render, goTo: goTo, reset: reset };
+  return { sync: sync };
 })();
 
 var feedSearch = (function(){
@@ -359,20 +287,17 @@ var feedSearch = (function(){
     if (clear) clear.hidden = !typed;
   }
 
-  // Filtering every row out of view leaves an empty body: the server's
-  // zero-state only covers a render that came back with nothing. When the
-  // render was capped, say so rather than claiming nothing matches — the item
-  // being looked for may be further down the window, which is what Enter is for.
+  // On a partial page the item may be on another page, so this does not claim
+  // nothing matches.
   function sayNothing(shown, total, search){
     var el = document.querySelector('[data-search-none]');
     if (!el) return;
     el.hidden = shown !== 0 || total === 0;
     if (el.hidden) return;
     var pane = document.getElementById('pane');
-    var limit = loadedLimit(pane);
     var matching = parseInt(pane.dataset.matching, 10);
-    if (search && total >= limit && matching > total){
-      el.textContent = 'no match in the ' + total + ' items loaded · ↵ searches all ' + matching;
+    if (search && matching > total){
+      el.textContent = 'no match on this page · ↵ searches all ' + matching;
     } else {
       el.textContent = search ? 'nothing matches that search' : 'nothing matches those filters';
     }
@@ -472,23 +397,17 @@ var feedSearch = (function(){
     if (searchInput.dataset.searchSubmitted){ announceRefilter(); searchInput.form.submit(); return; }
     apply();
     closeSuggestions();
-    feedPager.reset();
     // Only when the panel is open: the bar's ✕ clears without opening it, and
     // pulling focus into a collapsed panel would be a jump to nowhere.
     if (searchMenu && searchMenu.open) searchInput.focus();
   }
 
   if (searchInput){
-    // Typing only ever filters what's loaded. Emptying the field deliberately
-    // doesn't go back to the server either: Enter and Escape are the two ways
-    // to run a search, so mid-edit keystrokes can never trigger a navigation.
+    // Emptying the field does not go back to the server: only Enter and Escape
+    // run a search, so mid-edit keystrokes never navigate.
     searchInput.addEventListener('input', function(){
       apply();
       suggest();
-      // The visible set changed under the pager, but without goTo's scroll:
-      // being pulled to the top of the pane on every keystroke is worse than
-      // staying put.
-      feedPager.reset();
     });
 
     // Bound on the input, not on document, so it runs before chrome.js's
@@ -557,15 +476,11 @@ var feedSearch = (function(){
     if (t && t.classList && t.classList.contains('brief') && t.offsetParent === null) e.preventDefault();
   });
 
-  // A row htmx swaps back in is a fresh element: it has neither the filter
-  // class nor the display the pager gave its predecessor, so reapply both.
-  // Only a swap that replaces a whole row needs it; swaps inside a row (the
-  // brief panel and its polling) leave the list as it was.
+  // A swapped-in row is a fresh element without the filter class; swaps inside a row do not need this.
   document.addEventListener('htmx:afterSwap', function(e){
     var t = e.detail && e.detail.target;
     if (!t || !t.classList || !t.classList.contains('row')) return;
     apply();
-    feedPager.render();
   });
 
   return { apply: apply };
@@ -656,22 +571,12 @@ function fetchFeed(){
     }
     return false;
   }
-  // Avg Score is the mean over the rows currently shown (data-score is present
-  // only on scored rows, matching the server's score() gate). Recomputed from
-  // the live DOM when a row leaves, so the tile tracks the visible set without
-  // a reload. Tweened so the number eases to its new value as the row goes.
-  function currentAvg(){
-    var sum = 0, n = 0;
-    document.querySelectorAll('.pane__body .row').forEach(function(row){
-      var s = row.getAttribute('data-score');
-      if (s !== null){ sum += parseFloat(s); n++; }
-    });
-    return n ? sum / n : 0;
-  }
-  function tweenAvg(){
-    var el = document.getElementById('statAvg');
-    if (!el) return;
-    var to = currentAvg(), from = parseFloat(el.textContent);
+  // The tiles cover every match, not the page, so they take the re-read page's numbers.
+  function tweenAvg(doc){
+    var el = document.getElementById('statAvg'), next = doc.getElementById('statAvg');
+    if (!el || !next) return;
+    var to = parseFloat(next.textContent), from = parseFloat(el.textContent);
+    if (isNaN(to)) return;
     if (isNaN(from)) from = to;
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || from === to){ el.textContent = to.toFixed(1); return; }
@@ -682,27 +587,17 @@ function fetchFeed(){
       if (t < 1) requestAnimationFrame(step);
     });
   }
-  // High Signal tile: count of visible scored rows in the high tier, recomputed
-  // from the live DOM whenever a row leaves so it tracks the shown set without a
-  // reload. The tier bound comes off the tile, so Go stays its only definition.
-  function setHigh(){
-    var el = document.getElementById('statHigh');
-    if (!el) return;
-    var min = parseFloat(el.dataset.high);
-    var n = 0;
-    document.querySelectorAll('.pane__body .row').forEach(function(row){
-      var s = row.getAttribute('data-score');
-      if (s !== null && parseFloat(s) >= min) n++;
-    });
-    el.textContent = n;
+  function setHigh(doc){
+    var el = document.getElementById('statHigh'), next = doc.getElementById('statHigh');
+    if (el && next) el.textContent = next.textContent;
   }
-  function refresh(){ tweenAvg(); setHigh(); feedPager.render(); }
-  // A group's controls act on its representative, so when that row leaves the
-  // view its members are still in it. Ask the server to regroup the page and
-  // put back the groups that now hold those members.
-  function regroup(parent, before, ids){
+  function refresh(doc){ tweenAvg(doc); setHigh(doc); }
+  // The page is re-read so a group whose lead left comes back and rows from the
+  // next page fill the gap.
+  function resync(parent, before, ids){
     fetchFeed()
       .then(function(doc){
+        if (!doc.querySelector('.pane__body .row')){ window.location.reload(); return; }
         var seen = [];
         ids.forEach(function(id){
           var sel = '.pane__body .row[data-id="' + id + '"]';
@@ -715,16 +610,24 @@ function fetchFeed(){
           parent.insertBefore(node, before && before.parentNode === parent ? before : null);
           if (window.htmx) htmx.process(node);
         });
-        if (seen.length) refresh();
+        var body = document.querySelector('.pane__body');
+        var tail = body.querySelector('[data-search-none]');
+        Array.prototype.forEach.call(doc.querySelector('.pane__body').children, function(unit){
+          var lead = unit.classList.contains('row') ? unit : unit.querySelector('.row');
+          if (!lead || body.querySelector('.row[data-id="' + lead.dataset.id + '"]')) return;
+          var node = document.importNode(unit, true);
+          body.insertBefore(node, tail);
+          if (window.htmx) htmx.process(node);
+        });
+        feedPager.sync(doc);
+        refresh(doc);
       })
       .catch(function(){});
   }
-  // The row no longer matches the filters, so the pane's counts drop by it. A
-  // group's members still match and stay counted.
+  // A group's members still match and stay counted.
   function uncount(row){
     var pane = document.getElementById('pane');
     pane.dataset.matching = String(Math.max(0, (parseInt(pane.dataset.matching, 10) || 0) - 1));
-    pane.dataset.left = String((parseInt(pane.dataset.left, 10) || 0) + 1);
     document.dispatchEvent(new CustomEvent('feed:rowleft', {detail: {id: row.dataset.id}}));
   }
   function remove(row){
@@ -735,11 +638,11 @@ function fetchFeed(){
     var ids = group ? Array.prototype.map.call(
       group.querySelectorAll('.story-group__list li[data-id]'),
       function(li){ return li.getAttribute('data-id'); }) : [];
-    var parent = group && group.parentNode, next = group && group.nextSibling;
-    (group || row).remove();
+    var unit = group || row;
+    var parent = unit.parentNode, next = unit.nextSibling;
+    unit.remove();
     uncount(row);
-    refresh();
-    if (ids.length) regroup(parent, next, ids);
+    resync(parent, next, ids);
   }
   function leave(row){
     if (row._leaving) return;
