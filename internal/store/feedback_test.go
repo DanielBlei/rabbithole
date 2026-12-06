@@ -185,7 +185,11 @@ func TestRecentFeedbackExcludingMatchesAnyIdentityKey(t *testing.T) {
 	}{
 		{name: "id only", excluded: ItemIdentityExclusion{IDs: []string{"id-only"}}, missing: "id-only"},
 		{name: "guid only", excluded: ItemIdentityExclusion{GUIDs: []string{"urn:guid"}}, missing: "guid-row"},
-		{name: "link only", excluded: ItemIdentityExclusion{Links: []string{"https://example.test/link"}}, missing: "link-row"},
+		{
+			name:     "link only",
+			excluded: ItemIdentityExclusion{Links: []string{"https://example.test/link"}},
+			missing:  "link-row",
+		},
 		{name: "empty", excluded: ItemIdentityExclusion{}, missing: ""},
 	}
 	for _, test := range tests {

@@ -701,6 +701,9 @@ func TestRunResolvesSharedGUIDAcrossFeeds(t *testing.T) {
 	if row.ID != colliding.ID || row.Link != "https://x.test/shared" {
 		t.Fatalf("shared row = %s %q, want canonical %s with updated link", row.ID, row.Link, colliding.ID)
 	}
+	if row.LLMScore == nil || *row.LLMScore != 6 {
+		t.Fatalf("shared row score = %v, want 6 written to the canonical row", row.LLMScore)
+	}
 }
 
 // Empty and failed feeds contribute no batches; only the nonempty feed drives

@@ -131,13 +131,17 @@ func (s *Store) identityRows(
 	byGUID := make(map[string]*itemIdentityRow, len(guids))
 	byLink := make(map[string]*itemIdentityRow, len(links))
 
-	add := func(rows []*itemIdentityRow) {
+	// A row's GUID and link are current only for the query that matched on
+	// them. Indexing them from other queries would keep a stale alias after a
+	// concurrent write moved the row, so an incoming item could resolve to a
+	// row that no longer owns that GUID or link.
+	add := func(rows []*itemIdentityRow, column string) {
 		for _, row := range rows {
 			byID[row.id] = row
-			if row.guid.Valid && row.guid.String != "" {
+			if column == "guid" && row.guid.Valid && row.guid.String != "" {
 				byGUID[row.guid.String] = row
 			}
-			if row.link.Valid && row.link.String != "" {
+			if column == "link" && row.link.Valid && row.link.String != "" {
 				byLink[row.link.String] = row
 			}
 		}
@@ -159,7 +163,7 @@ func (s *Store) identityRows(
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			add(rows)
+			add(rows, column)
 		}
 	}
 	return byID, byGUID, byLink, nil
@@ -264,6 +268,7 @@ func (s *Store) recordWithRetries(ctx context.Context, all []feeds.Item, scored 
 			return fmt.Errorf("record item id cannot be blank")
 		}
 	}
+	var lastErr error
 	for attempt := 0; attempt < recordRetryLimit; attempt++ {
 		err := s.recordTx(ctx, all, scored, day)
 		if err == nil {
@@ -275,8 +280,9 @@ func (s *Store) recordWithRetries(ctx context.Context, all []feeds.Item, scored 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		lastErr = err
 	}
-	return fmt.Errorf("record items after %d attempts: %w", recordRetryLimit, ErrItemIdentityConflict)
+	return fmt.Errorf("record items after %d attempts: %w", recordRetryLimit, lastErr)
 }
 
 func isRetryablePersistenceError(err error) bool {

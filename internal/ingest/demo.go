@@ -40,7 +40,7 @@ func fetchDemo() feeds.Result {
 	start := time.Now()
 	src := feeds.Source{ID: demoFeed.ID, Name: demoFeed.Name, Tags: demoFeed.Tags}
 	res := feeds.Result{Source: src, At: start}
-	items, site, err := feeds.ParseFeed(src, bytes.NewReader(demoFeedXML))
+	items, site, identitySkipped, err := feeds.ParseFeedWithStats(src, bytes.NewReader(demoFeedXML))
 	if err != nil {
 		res.Err = err
 		return res
@@ -49,6 +49,7 @@ func fetchDemo() feeds.Result {
 		items[i].Published = start
 	}
 	res.Items, res.Site = items, site
+	res.IdentitySkipped = identitySkipped
 	res.Elapsed = time.Since(start)
 	return res
 }

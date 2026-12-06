@@ -98,7 +98,10 @@ const (
 // from a query over items, whose columns carry prefix (empty or "i.").
 func demoExclusion(prefix string) (string, []any) {
 	return "(" + prefix + "link IS NULL OR " + prefix + "link <> ?) AND COALESCE(" + prefix + "llm_score_model, '') <> ?",
-		[]any{DemoItemLink, DemoItemModel}
+		[]any{
+			DemoItemLink,
+			DemoItemModel,
+		}
 }
 
 // RestoreDemoItem marks the demo item unread, so a replayed demo run shows it

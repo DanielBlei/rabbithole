@@ -277,6 +277,13 @@ func run(
 				}
 			}
 			if _, seen := seenCanonicalIDs[canonicalID]; seen {
+				// A later entry can still carry identity metadata the canonical
+				// owner lacks, such as a GUID published after the link was first
+				// seen. Keep it for recording so the backfill resolves to the
+				// existing row instead of a future insert.
+				if resolution.RequiresMetadataUpdate || !resolution.Exists {
+					p.recordItems = append(p.recordItems, item)
+				}
 				continue
 			}
 			seenCanonicalIDs[canonicalID] = struct{}{}
@@ -286,7 +293,9 @@ func run(
 			} else {
 				p.alreadyScored++
 			}
-			if resolution.RequiresMetadataUpdate || !resolution.Exists {
+			// Unscored items are about to be scored, so they must be recorded
+			// even when their identity metadata is already current.
+			if resolution.RequiresMetadataUpdate || !resolution.Exists || !resolution.Scored {
 				p.recordItems = append(p.recordItems, item)
 			}
 		}
@@ -441,7 +450,7 @@ func run(
 			Msg("items processed")
 		selected := rank.Select(p.items, feedScores)
 
-		if opts.Record {
+		if opts.Record && len(p.recordItems) > 0 {
 			if err := record(ctx, db, p.recordItems, feedScores, model, activeProfile, day); err != nil {
 				logger.Warn().Str("feed", f.Name).Err(err).Msg("recording feed failed, skipping")
 				continue

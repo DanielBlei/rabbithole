@@ -739,16 +739,19 @@ empty links to NULL, and adds the checks, GUID uniqueness, and feed index transa
 
 Stop every RabbitHole process before upgrading a SQLite store. The migration uses the SQLite
 write lock, but WAL readers can retain an older snapshot while it commits. Before upgrading,
-make a file-level backup while the application is stopped, for example:
+make a backup while the application is stopped, using SQLite's `.backup` command so committed
+data still in the write-ahead log is included:
 
 ```sh
-cp rabbithole.db rabbithole.db.pre-v6.bak
+sqlite3 rabbithole.db '.backup rabbithole.db.pre-v6.bak'
 ```
 
-RabbitHole does not create this backup automatically. If migration validation fails, the
-transaction rolls back and the database remains at version 5; fix the reported integrity issue
-and reopen the database to retry. Previously collapsed historical link-less entries are not
-recovered or merged automatically.
+RabbitHole does not create this backup automatically. If validation fails before the migration
+commits, the transaction rolls back and the database remains at version 5; fix the reported
+integrity issue and reopen the database to retry. If verification fails after the commit, the
+database is already at version 6 and reopening does not rerun the migration; restore the
+pre-upgrade backup to return to version 5. Previously collapsed historical link-less entries are
+not recovered or merged automatically.
 
 The freshness check asks after a table the application owns rather than after the version
 record, so a Postgres database holding these tables but no version row is refused instead of

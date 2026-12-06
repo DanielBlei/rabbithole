@@ -161,7 +161,12 @@ func TestMigrateItemsV5SQLiteRollsBackAndRetries(t *testing.T) {
 		t.Fatalf("close raw failed migration: %v", err)
 	}
 	if version != 5 || tempTables != 0 || linkNotNull != 1 {
-		t.Fatalf("failed migration changed schema: version=%d temp=%d link_not_null=%d", version, tempTables, linkNotNull)
+		t.Fatalf(
+			"failed migration changed schema: version=%d temp=%d link_not_null=%d",
+			version,
+			tempTables,
+			linkNotNull,
+		)
 	}
 
 	removeOrphanClassification(t, path)
@@ -317,7 +322,18 @@ func TestMigrateItemsV5PostgresPreservesHistoryAndSchemaParity(t *testing.T) {
 		t.Fatalf("migrated identity kind = %q, want legacy_linkless", identityKind)
 	}
 
-	fresh := openTestStore(t)
+	// The suite's run schema holds the migrated table. Build the fresh side in
+	// its own schema: openTestStore would truncate the shared tables and both
+	// reads would describe the same table, hiding migration drift.
+	freshDSN, dropFresh, err := setupTestSchema(testPGDSN)
+	if err != nil {
+		t.Fatalf("create fresh parity schema: %v", err)
+	}
+	defer dropFresh()
+	fresh, err := openPostgres(ctx, freshDSN, "test", pgOptions{})
+	if err != nil {
+		t.Fatalf("open fresh Postgres store: %v", err)
+	}
 	defer func() { _ = fresh.Close() }()
 	got, err := readPostgresItemsSchema(t, migrated.db)
 	if err != nil {
@@ -445,7 +461,7 @@ func readPostgresItemsSchema(t *testing.T, db *sql.DB) (postgresItemsSchema, err
 	_ = constraintRows.Close()
 
 	indexRows, err := db.QueryContext(t.Context(), `
-		SELECT indexname, indexdef
+		SELECT indexname, replace(indexdef, current_schema() || '.', '')
 		FROM pg_indexes
 		WHERE schemaname = current_schema() AND tablename = 'items'
 		ORDER BY indexname`)
@@ -567,14 +583,19 @@ func assertMigratedItemsHistory(
 	}
 	assertItemBriefEqual(t, gotBrief, brief)
 	gotClusters, err := s.StoryClusters(ctx)
-	if err != nil || len(gotClusters) != 1 || gotClusters[0].ID != cluster.ID {
-		t.Fatalf("story clusters = %+v, err %v; want %s", gotClusters, err, cluster.ID)
+	if err != nil || len(gotClusters) != 1 {
+		t.Fatalf("story clusters = %+v, err %v; want 1 cluster", gotClusters, err)
+	}
+	gotCluster := gotClusters[0]
+	if gotCluster.ID != cluster.ID || gotCluster.RepresentativeItemID != cluster.RepresentativeItemID ||
+		!reflect.DeepEqual(gotCluster.Items, cluster.Items) {
+		t.Fatalf("story cluster = %+v, want %+v", gotCluster, cluster)
 	}
 	gotBriefing, err := s.BriefingForPeriod(ctx, briefing.PeriodKind, briefing.PeriodStart)
 	if err != nil {
 		t.Fatalf("BriefingForPeriod: %v", err)
 	}
-	if len(gotBriefing.ReferencedItemIDs) != len(briefing.ReferencedItemIDs) {
+	if !reflect.DeepEqual(gotBriefing.ReferencedItemIDs, briefing.ReferencedItemIDs) {
 		t.Fatalf("briefing references = %v, want %v", gotBriefing.ReferencedItemIDs, briefing.ReferencedItemIDs)
 	}
 }
@@ -612,7 +633,13 @@ func assertSQLiteItemsSchemaParity(t *testing.T, migratedPath string) {
 		t.Fatalf("item columns differ:\n got=%v\nwant=%v", got.columns, want.columns)
 	}
 	if !reflect.DeepEqual(got.indexes, want.indexes) || !reflect.DeepEqual(got.indexRows, want.indexRows) {
-		t.Fatalf("item indexes differ:\n got=%v/%v\nwant=%v/%v", got.indexes, got.indexRows, want.indexes, want.indexRows)
+		t.Fatalf(
+			"item indexes differ:\n got=%v/%v\nwant=%v/%v",
+			got.indexes,
+			got.indexRows,
+			want.indexes,
+			want.indexRows,
+		)
 	}
 	if !reflect.DeepEqual(got.triggers, want.triggers) {
 		t.Fatalf("item triggers differ:\n got=%v\nwant=%v", got.triggers, want.triggers)

@@ -35,7 +35,9 @@ func guidOnlyRSS(guids ...string) string {
 	for i, guid := range guids {
 		items += fmt.Sprintf(
 			"<item><title>Title %d</title><guid isPermaLink=\"false\">%s</guid><description>summary %d</description></item>",
-			i+1, guid, i+1,
+			i+1,
+			guid,
+			i+1,
 		)
 	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -118,7 +120,12 @@ func TestRunRepeatedUnchangedIngestIsNoOp(t *testing.T) {
 		t.Fatalf("second Run: %v", err)
 	}
 	if resolverCalls.Load() != 0 || second.Calls() != 0 || out.Scored != 0 || out.Skipped != 1 {
-		t.Fatalf("second run resolver=%d scorer=%d outcome=%+v; want no scoring", resolverCalls.Load(), second.Calls(), out)
+		t.Fatalf(
+			"second run resolver=%d scorer=%d outcome=%+v; want no scoring",
+			resolverCalls.Load(),
+			second.Calls(),
+			out,
+		)
 	}
 	secondRows, err := db.List(t.Context(), store.ListFilter{})
 	if err != nil || len(secondRows) != 1 || secondRows[0].ID != firstRows[0].ID {
@@ -159,7 +166,12 @@ func TestRunStableGUIDChangedLinkUpdatesMetadataOnly(t *testing.T) {
 		t.Fatalf("second Run: %v", err)
 	}
 	if resolverCalls.Load() != 0 || second.Calls() != 0 || out.Scored != 0 {
-		t.Fatalf("changed link caused scoring: resolver=%d scorer=%d outcome=%+v", resolverCalls.Load(), second.Calls(), out)
+		t.Fatalf(
+			"changed link caused scoring: resolver=%d scorer=%d outcome=%+v",
+			resolverCalls.Load(),
+			second.Calls(),
+			out,
+		)
 	}
 	row, err := db.GetByID(t.Context(), canonicalID)
 	if err != nil {
@@ -211,7 +223,12 @@ func TestRunLinkDerivedRowGainsGUIDThenChangesLink(t *testing.T) {
 			t.Fatalf("Run after identity evolution: %v", err)
 		}
 		if resolverCalls.Load() != 0 || scorer.Calls() != 0 || out.Scored != 0 {
-			t.Fatalf("identity evolution caused scoring: resolver=%d scorer=%d outcome=%+v", resolverCalls.Load(), scorer.Calls(), out)
+			t.Fatalf(
+				"identity evolution caused scoring: resolver=%d scorer=%d outcome=%+v",
+				resolverCalls.Load(),
+				scorer.Calls(),
+				out,
+			)
 		}
 	}
 	row, err := db.GetByID(t.Context(), canonicalID)
