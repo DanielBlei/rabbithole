@@ -90,8 +90,12 @@ checks to sit idle for a bit on your first contribution.
 
 `type(scope): imperative summary`, then a line or two on why the change exists.
 
-Releases are cut from `v*` tags. GoReleaser builds the binaries and writes the release notes
-from commit subjects, grouped by `feat` and `fix`, so the subject line is what users read.
+Releases are cut from `v*` tags. Push the tag only after the commit's CI run on `main` is
+green: the release workflow refuses to publish when it cannot find a successful push CI run
+for the tagged commit. Every action in the release path is pinned to a commit SHA, so a tag
+cannot silently pick up a different toolchain. GoReleaser then builds the binaries and writes
+the release notes from commit subjects, grouped by `feat` and `fix`, so the subject line is
+what users read.
 
 Sign off your commits with `git commit -s`. That line certifies you wrote the code, or
 otherwise have the right to contribute it under the project's license. It is the
