@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -193,5 +194,94 @@ func TestSourceStatsSourcesDoNotMix(t *testing.T) {
 	}
 	if b.Weeks[7] != 1 || b.High != 0 || b.Low != 1 || !b.Last.Equal(at.Add(-time.Hour)) {
 		t.Errorf("B = %+v", b)
+	}
+}
+
+func hasIndex(t *testing.T, db *Store, name string) bool {
+	t.Helper()
+	ok, err := db.d.indexExists(context.Background(), db.db, name)
+	if err != nil {
+		t.Fatalf("indexExists %s: %v", name, err)
+	}
+	return ok
+}
+
+// downgradeStatsIndex puts the store back in the shape it had before the stats
+// index: the narrow index only.
+func downgradeStatsIndex(t *testing.T, db *Store) {
+	t.Helper()
+	for _, q := range []string{
+		"DROP INDEX idx_items_source_stats",
+		"CREATE INDEX idx_items_source_created ON items(source, created_at)",
+	} {
+		if _, err := db.db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+// TestStatsIndexAddedOnceToAnExistingDatabase covers a database created before
+// the index: the first open adds it and retires the narrow index it supersedes,
+// and later opens run no DDL, which a role without CREATE depends on.
+func TestStatsIndexAddedOnceToAnExistingDatabase(t *testing.T) {
+	ctx := context.Background()
+	db := openTestStore(t)
+	if !hasIndex(t, db, "idx_items_source_stats") || hasIndex(t, db, "idx_items_source_created") {
+		t.Fatal("a fresh database should hold the stats index and not the narrow one")
+	}
+
+	downgradeStatsIndex(t, db)
+	if err := initSchema(ctx, db.db, db.d, "test"); err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	if !hasIndex(t, db, "idx_items_source_stats") || hasIndex(t, db, "idx_items_source_created") {
+		t.Fatal("opening an older database should add the stats index and drop the narrow one")
+	}
+
+	// Planting the narrow index again shows whether a later open runs the DDL:
+	// it would drop it. It must not touch anything once the stats index exists.
+	if _, err := db.db.Exec("CREATE INDEX idx_items_source_created ON items(source, created_at)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := initSchema(ctx, db.db, db.d, "test"); err != nil {
+		t.Fatalf("second open: %v", err)
+	}
+	if !hasIndex(t, db, "idx_items_source_created") {
+		t.Fatal("a later open ran index DDL although the stats index exists")
+	}
+}
+
+// TestSourceStatsSameWithoutStatsIndex pins that the index changes the plan and
+// nothing else: the numbers match on the narrow index it replaces.
+func TestSourceStatsSameWithoutStatsIndex(t *testing.T) {
+	db := openTestStore(t)
+	for i := 0; i < 40; i++ {
+		score := i % 11
+		var sc *int
+		if i%7 != 0 {
+			sc = &score
+		}
+		seedStatItem(
+			t,
+			db,
+			fmt.Sprintf("a%d", i),
+			fmt.Sprintf("src-%d", i%4),
+			statsNow.Add(-time.Duration(i)*36*time.Hour),
+			sc,
+		)
+	}
+	seedStatItem(t, db, "old", "quiet", statsNow.AddDate(0, 0, -200), nil)
+
+	with, err := db.SourceStats(context.Background(), statsNow, statsOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downgradeStatsIndex(t, db)
+	without, err := db.SourceStats(context.Background(), statsNow, statsOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(with) != 5 || !reflect.DeepEqual(with, without) {
+		t.Fatalf("stats differ with and without the index:\nwith    %+v\nwithout %+v", with, without)
 	}
 }

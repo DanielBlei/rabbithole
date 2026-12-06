@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,13 +49,17 @@ func seedSourceStats(b *testing.B, db *Store, sources, n int) {
 	end := time.Now()
 	err := db.inTx(ctx, func(tx *sql.Tx) error {
 		stmt, err := db.prepareTx(ctx, tx, `INSERT INTO items
-			(id, source, title, link, created_at, updated_at, llm_score, status, user_score, bookmarked)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			(id, source, title, link, summary, created_at, updated_at, llm_score, llm_score_reason, status, user_score, bookmarked)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = stmt.Close() }()
 		statuses := []string{StatusUnread, StatusRead, StatusSkipped}
+		// Real rows carry a summary and a score reason; without them the table
+		// is small enough that a scan looks cheaper than it is.
+		summary := strings.Repeat("lorem ipsum dolor sit amet ", 60)
+		reason := strings.Repeat("relevant to the profile ", 12)
 		for i := 0; i < n; i++ {
 			at := sqlTime(end.Add(-time.Duration(rng.Int64N(int64(90 * 24 * time.Hour)))))
 			var score, rating any
@@ -65,7 +70,7 @@ func seedSourceStats(b *testing.B, db *Store, sources, n int) {
 				rating = 10 * rng.IntN(2)
 			}
 			if _, err := stmt.ExecContext(ctx, fmt.Sprintf("id-%d", i), fmt.Sprintf("source-%d", i%sources),
-				"t", fmt.Sprintf("https://example.test/%d", i), at, at, score,
+				"t", fmt.Sprintf("https://example.test/%d", i), summary, at, at, score, reason,
 				statuses[rng.IntN(len(statuses))], rating, rng.IntN(25) == 0); err != nil {
 				return err
 			}

@@ -48,11 +48,17 @@ type dialect interface {
 	// fully set up.
 	tableExists(ctx context.Context, db *sql.DB, table string) (bool, error)
 
+	// indexExists reports whether an index is already there, for the same reason
+	// tableExists does: Postgres wants CREATE on the schema even for a
+	// CREATE INDEX IF NOT EXISTS that would do nothing.
+	indexExists(ctx context.Context, db *sql.DB, name string) (bool, error)
+
 	// schemas is the DDL for a new database, and additiveTables the tables added
 	// since schemaVersion last moved, created only where they are missing. Each
 	// entry is executed on its own.
 	schemas() []string
 	additiveTables() []additive
+	additiveIndexes() []additiveIndex
 
 	// uniqueViolation reports which unique index an error came from, and ""
 	// when it is not a uniqueness failure. It exists because a check inside a
@@ -91,6 +97,18 @@ type additive struct {
 	upgradeSeed string
 }
 
+// additiveIndex is one index added since schemaVersion last moved. drops names
+// an older index the new one makes redundant, removed in the same transaction.
+type additiveIndex struct {
+	name  string
+	ddl   string
+	drops string
+}
+
+// sourceStatsIndexDrops is the narrower index the stats index supersedes: it
+// leads with the same two columns.
+const sourceStatsIndexDrops = "idx_items_source_created"
+
 // sqliteDialect is the form every query in this package is written in, so its
 // translations are identity.
 type sqliteDialect struct{}
@@ -121,6 +139,26 @@ func (sqliteDialect) tableExists(ctx context.Context, db *sql.DB, table string) 
 		return false, fmt.Errorf("inspect database: %w", err)
 	}
 	return n > 0, nil
+}
+
+func (sqliteDialect) indexExists(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	var n int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", name).Scan(&n); err != nil {
+		return false, fmt.Errorf("inspect database: %w", err)
+	}
+	return n > 0, nil
+}
+
+// SQLite has no INCLUDE, so the covered columns trail the key.
+func (sqliteDialect) additiveIndexes() []additiveIndex {
+	return []additiveIndex{
+		{
+			name:  "idx_items_source_stats",
+			ddl:   "CREATE INDEX IF NOT EXISTS idx_items_source_stats ON items(source, created_at, llm_score, status, bookmarked, user_score)",
+			drops: sourceStatsIndexDrops,
+		},
+	}
 }
 
 func (sqliteDialect) schemas() []string {
@@ -216,6 +254,25 @@ func execAdditive(ctx context.Context, db *sql.DB, d dialect, t additive, fresh 
 	return tx.Commit()
 }
 
+// execAdditiveIndex creates one index and drops the one it supersedes, together,
+// so a failure leaves the old index in place.
+func execAdditiveIndex(ctx context.Context, db *sql.DB, ix additiveIndex) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin additive index %s: %w", ix.name, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, ix.ddl); err != nil {
+		return fmt.Errorf("create additive index %s: %w", ix.name, err)
+	}
+	if ix.drops != "" {
+		if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+ix.drops); err != nil {
+			return fmt.Errorf("drop index %s: %w", ix.drops, err)
+		}
+	}
+	return tx.Commit()
+}
+
 // execRawTx runs one statement on an initialization transaction, before a
 // Store exists. It lives here, beside execAdditive, because dialect.go is where
 // raw handle access belongs; the migration that needs it stays in its own file.
@@ -300,6 +357,28 @@ func (postgresDialect) isFresh(ctx context.Context, db *sql.DB) (bool, error) {
 
 func (postgresDialect) tableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
 	return pgTableExists(ctx, db, table)
+}
+
+func (postgresDialect) indexExists(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	var exists bool
+	if err := db.QueryRowContext(
+		ctx,
+		"SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1)",
+		name,
+	).Scan(&exists); err != nil {
+		return false, fmt.Errorf("inspect database: %w", err)
+	}
+	return exists, nil
+}
+
+func (postgresDialect) additiveIndexes() []additiveIndex {
+	return []additiveIndex{
+		{
+			name:  "idx_items_source_stats",
+			ddl:   "CREATE INDEX IF NOT EXISTS idx_items_source_stats ON items(source, created_at) INCLUDE (llm_score, status, bookmarked, user_score)",
+			drops: sourceStatsIndexDrops,
+		},
+	}
 }
 
 func (postgresDialect) schemas() []string {

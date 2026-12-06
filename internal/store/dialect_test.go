@@ -340,3 +340,18 @@ func TestCompletedTodosSortNullsLast(t *testing.T) {
 		t.Errorf("completed order = %v, want %v", order, want)
 	}
 }
+
+// TestAdditiveIndexesNameTheirOwnIndex holds the additive DDL to its existence
+// check, as TestAdditiveTablesNameTheirOwnTable does for tables: an entry naming
+// the wrong index would be recreated, or skipped, on every open.
+func TestAdditiveIndexesNameTheirOwnIndex(t *testing.T) {
+	firstIndex := regexp.MustCompile(`CREATE INDEX IF NOT EXISTS (\w+)`)
+	for _, d := range []dialect{sqliteDialect{}, postgresDialect{}} {
+		for _, ix := range d.additiveIndexes() {
+			got := firstIndex.FindStringSubmatch(ix.ddl)
+			if got == nil || got[1] != ix.name {
+				t.Errorf("%s: additive entry for %q has DDL %q", d.name(), ix.name, ix.ddl)
+			}
+		}
+	}
+}

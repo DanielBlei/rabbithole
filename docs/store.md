@@ -727,6 +727,14 @@ open. `additiveTables` entries carry the name they check
 alongside the DDL they run, and `TestAdditiveTablesNameTheirOwnTable` keeps the two honest, since
 a mismatch would mean a table that is never created and never complained about.
 
+An index added later follows the same rule through `additiveIndexes` and `indexExists`
+(`sqlite_master` on SQLite, `pg_indexes` on Postgres), for the same reason: the DDL only runs
+when the index is missing. `idx_items_source_stats` is the first. It covers the columns
+`SourceStats` reads (`source`, `created_at`, then `llm_score`, `status`, `bookmarked`,
+`user_score`, as `INCLUDE` columns on Postgres), so both statements are answered from the index
+without touching the table rows. Creating it also drops `idx_items_source_created`, which it
+supersedes.
+
 Which leaves two kinds of database role: one that can create, needed once per release that
 changes the schema, and one that can only read and write, which is enough to run everything after
 that. Both of them also need `USAGE` on the schema the tables live in. That grant is separate

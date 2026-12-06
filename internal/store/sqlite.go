@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_digested ON items(digested_on);
 CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at);
-CREATE INDEX IF NOT EXISTS idx_items_source_created ON items(source, created_at);
+CREATE INDEX IF NOT EXISTS idx_items_source_stats ON items(source, created_at, llm_score, status, bookmarked, user_score);
 -- matches the itemDate expression the date filter and date sorts use.
 CREATE INDEX IF NOT EXISTS idx_items_date ON items(COALESCE(published_at, created_at));
 CREATE INDEX IF NOT EXISTS idx_items_bookmarked ON items(bookmarked);
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_digested ON items(digested_on);
 CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at);
-CREATE INDEX IF NOT EXISTS idx_items_source_created ON items(source, created_at);
+CREATE INDEX IF NOT EXISTS idx_items_source_stats ON items(source, created_at) INCLUDE (llm_score, status, bookmarked, user_score);
 -- matches the itemDate expression the date filter and date sorts use.
 CREATE INDEX IF NOT EXISTS idx_items_date ON items ((COALESCE(published_at, created_at)));
 CREATE INDEX IF NOT EXISTS idx_items_bookmarked ON items(bookmarked);
@@ -332,6 +332,19 @@ func initSchema(ctx context.Context, db *sql.DB, d dialect, label string) error 
 			continue
 		}
 		if err := execAdditive(ctx, db, d, t, fresh); err != nil {
+			return err
+		}
+	}
+	// Indexes added since schemaVersion last moved, created only where missing.
+	for _, ix := range d.additiveIndexes() {
+		exists, err := d.indexExists(ctx, db, ix.name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if err := execAdditiveIndex(ctx, db, ix); err != nil {
 			return err
 		}
 	}
