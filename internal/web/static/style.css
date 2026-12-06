@@ -3090,6 +3090,19 @@ a.ov-legend__a:focus-visible{outline:1px solid var(--accent);outline-offset:2px;
 .ov-list>li{box-shadow:0 -1px 0 var(--hairline);}
 .ov-list>li:first-child{box-shadow:none;}
 .ov-none{margin:0;color:var(--text-dim);font-size:1.3rem;}
+/* Placeholders for stats that load after the page; fixed size so the fill never moves the layout. */
+.sk{display:block;border-radius:var(--r-sm,4px);background:var(--hairline-strong);animation:ing-pulse 1.6s ease-in-out infinite;}
+.sk--cell{width:36px;height:13px;}
+.sk--fact{width:9rem;max-width:100%;height:12px;}
+.ov-pend{min-height:9.6rem;}
+.ov-pend [data-stats-load]{display:grid;gap:14px;padding:4px 0;}
+.ov-pend .sk{height:16px;}
+.ov-pend .sk:nth-child(1){width:92%;}
+.ov-pend .sk:nth-child(2){width:78%;}
+.ov-pend .sk:nth-child(3){width:64%;}
+.mg-statsnote{margin-left:8px;color:var(--text-dim);}
+[data-failed] .sk,.sk[data-failed]{animation:none;opacity:.5;}
+@media (prefers-reduced-motion: reduce){ .sk{animation:none;opacity:.7;} }
 .ov-link{justify-self:start;color:var(--accent);font-size:1.3rem;}
 .ov-link:hover{text-decoration:underline;text-underline-offset:3px;}
 .ov-link:focus-visible,.ov-brow__k:focus-visible{outline:1px solid var(--accent);outline-offset:2px;border-radius:4px;}

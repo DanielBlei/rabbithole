@@ -60,7 +60,11 @@ type sourcesData struct {
 	// icons is the page's one read of the stored icons, by feed id.
 	icons map[string]iconRef
 	// last is the newest finished run, read once for the page's chrome and bars.
-	last *store.IngestRun
+	last     *store.IngestRun
+	health   map[string]store.FeedHealth
+	statsErr error
+	// StatsPending: the stat cells draw placeholders and the page fetches them after load.
+	StatsPending bool
 
 	Counts sourceCounts
 	// Attention is the Manage status block: failing sources, flaky notes and the
@@ -74,6 +78,9 @@ type sourcesData struct {
 	Adding *feedDetail
 	// LiveNote is the running note sent with a live refresh.
 	LiveNote ingestBarData
+	// Facts are sent out of band with a live refresh so stats fill in without
+	// swapping an open editor.
+	Facts []*sideData
 	// Unit is set on a one-source response: the row to render, with its editor
 	// when open.
 	Unit *feedRowData
@@ -113,12 +120,13 @@ type importStatus struct {
 // mutation so they stay true while the toolbar stays out of the swap that
 // would wipe the search box.
 type sourceCounts struct {
-	OOB     bool
-	Total   int
-	Enabled int
-	Failing int
-	Flaky   int
-	Deleted int
+	OOB          bool
+	Total        int
+	Enabled      int
+	Failing      int
+	Flaky        int
+	Deleted      int
+	StatsPending bool
 }
 
 // feedDetail is one source's editor: its settings as typed. A tuning field
@@ -261,7 +269,7 @@ func (s *Web) sourcesPageData(ctx context.Context, selected, section string) (so
 	if section == "library" || section == "ingestion" {
 		data, err = s.sourcesNavData(ctx)
 	} else {
-		data, err = s.sourcesData(ctx, selected, true)
+		data, err = s.sourcesData(ctx, selected, statsCached)
 	}
 	if err != nil {
 		return sourcesData{}, err
@@ -295,7 +303,10 @@ func (s *Web) writeSourcesPage(w http.ResponseWriter, data sourcesData) {
 // the Overview.
 func (s *Web) handleSourcesLive(w http.ResponseWriter, r *http.Request) {
 	httplog.Quiet(r)
-	data, err := s.sourcesData(r.Context(), "", true)
+	data, err := s.sourcesData(r.Context(), "", statsWait)
+	if err == nil {
+		err = data.statsErr
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -316,6 +327,14 @@ func (s *Web) handleSourcesLive(w http.ResponseWriter, r *http.Request) {
 		}
 		data.LiveNote = data.Attention.NoteBar()
 		data.LiveNote.OOB = true
+		now := s.clock()
+		for i := range data.Rows {
+			if row := &data.Rows[i]; open[row.ID] && !row.Deleted {
+				side := row.side(data.health[row.ID], now)
+				side.OOB = true
+				data.Facts = append(data.Facts, side)
+			}
+		}
 	}
 	if err := feedTmpl.ExecuteTemplate(w, name, data); err != nil {
 		log.Error().Err(err).Msg("render sources live")
@@ -734,10 +753,21 @@ func (s *Web) sourcesNavData(ctx context.Context) (sourcesData, error) {
 	return data, nil
 }
 
+type statsMode int
+
+const (
+	// statsOff: the Library page and the bulk planner draw no stats.
+	statsOff statsMode = iota
+	// statsCached never waits for the aggregate; a miss marks the model pending.
+	statsCached
+	// statsWait reads the aggregate if needed. Write paths wait because a write
+	// invalidates the cache.
+	statsWait
+)
+
 // sourcesData assembles the Sources page model: the resolved feed set joined with each feed's
-// fetch history, plus the editor of the selected feed, if any. withStats adds
-// each feed's volume and signal; the Library page has no use for them.
-func (s *Web) sourcesData(ctx context.Context, selected string, withStats bool) (sourcesData, error) {
+// fetch history, plus the editor of the selected feed, if any.
+func (s *Web) sourcesData(ctx context.Context, selected string, mode statsMode) (sourcesData, error) {
 	doc, err := s.db.FeedsDoc(ctx)
 	if err != nil {
 		return sourcesData{}, err
@@ -805,7 +835,7 @@ func (s *Web) sourcesData(ctx context.Context, selected string, withStats bool) 
 
 	// Rows are drawn only where stats are wanted; the Library page and the bulk
 	// planner build rows they never show, so they skip the read.
-	if withStats {
+	if mode != statsOff {
 		data.icons = s.iconRefs(ctx)
 		for i := range data.Rows {
 			data.Rows[i].Icon = data.icons[data.Rows[i].ID]
@@ -819,9 +849,10 @@ func (s *Web) sourcesData(ctx context.Context, selected string, withStats bool) 
 		log.Error().Err(err).Msg("read ingest bar")
 		last = nil
 	}
-	data.last = last
-	if withStats {
-		s.addStats(ctx, &data, health, last, now)
+	data.last, data.health = last, health
+	if mode != statsOff {
+		s.addStats(ctx, &data, health, last, now, mode == statsWait)
+		data.Counts.StatsPending = data.StatsPending
 	}
 
 	bar := s.ingestBarWith(data.Counts.Enabled, last, true, true)
@@ -835,7 +866,7 @@ func (s *Web) sourcesData(ctx context.Context, selected string, withStats bool) 
 		if row := &data.Rows[i]; selected != "" && row.ID == selected && !row.Deleted {
 			row.Editor = s.detailFor(ctx, selected, doc.Defaults)
 			row.Selected = row.Editor != nil
-			if row.Editor != nil && withStats {
+			if row.Editor != nil && mode != statsOff {
 				row.Editor.Side = row.side(health[row.ID], now)
 			}
 		}
@@ -1054,7 +1085,7 @@ func (s *Web) writeUnit(w http.ResponseWriter, r *http.Request, id string, o uni
 	if o.open || o.override != nil {
 		selected = id
 	}
-	data, err := s.sourcesData(r.Context(), selected, true)
+	data, err := s.sourcesData(r.Context(), selected, statsWait)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1111,7 +1142,7 @@ func (s *Web) writeSourcesBody(w http.ResponseWriter, r *http.Request, selected 
 func (s *Web) writeSourcesBodyWith(
 	w http.ResponseWriter, r *http.Request, selected string, adding *feedDetail, status *importStatus,
 ) {
-	data, err := s.sourcesData(r.Context(), selected, true)
+	data, err := s.sourcesData(r.Context(), selected, statsWait)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

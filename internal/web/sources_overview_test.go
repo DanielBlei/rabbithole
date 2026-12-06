@@ -70,7 +70,7 @@ func TestOverviewAllHealthy(t *testing.T) {
 	w, db := sourcesTestWeb(t, config.FeedsDoc{Feeds: []config.Feed{alpha, beta}})
 	recordFetches(t, db, alpha, 1, 0)
 	recordFetches(t, db, beta, 1, 0)
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 
 	for _, want := range []string{
 		`<p class="ov-brief">2 sources, all healthy.</p>`,
@@ -139,7 +139,7 @@ func TestOverviewCountsOffSources(t *testing.T) {
 	parked := config.Feed{Name: "Parked", URL: "https://parked.test/feed", Enabled: boolPtr(false)}
 	w, db := sourcesTestWeb(t, config.FeedsDoc{Feeds: []config.Feed{good, parked}})
 	recordFetches(t, db, good, 1, 0)
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 
 	for _, want := range []string{
 		`<p class="ov-brief">2 sources, all healthy.</p>`,
@@ -192,7 +192,7 @@ func TestOverviewLeavesOutRemovedSources(t *testing.T) {
 	if err := db.SoftDeleteFeed(t.Context(), feedID(t, db, "Gone")); err != nil {
 		t.Fatalf("SoftDeleteFeed: %v", err)
 	}
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 
 	if !strings.Contains(out, `<p class="ov-brief">1 source, all healthy.</p>`) {
 		t.Errorf("removed source counted on the overview; body=%s", out)

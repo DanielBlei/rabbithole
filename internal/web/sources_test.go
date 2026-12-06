@@ -754,14 +754,14 @@ func TestSourcesSummaryOmitsEmptyParts(t *testing.T) {
 	w, db := sourcesTestWeb(t, config.FeedsDoc{
 		Feeds: []config.Feed{{Name: "Alpha", URL: "https://alpha.test/feed"}},
 	})
-	if got := summaryOf(t, get(t, w, "/sources/manage")); got != "1 source · 1 enabled · none failing" {
+	if got := summaryOf(t, getFilled(t, w, "/sources/manage")); got != "1 source · 1 enabled · none failing" {
 		t.Errorf("summary = %q", got)
 	}
 
 	rec := httptest.NewRecorder()
 	w.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/sources/feed/"+feedID(t, db, "Alpha"), nil))
 
-	out := get(t, w, "/sources/manage")
+	out := getFilled(t, w, "/sources/manage")
 	if !strings.Contains(out, `<span class="stp-menu__n">Removed (1)</span>`) {
 		t.Error("the Removed pill did not count the removal")
 	}

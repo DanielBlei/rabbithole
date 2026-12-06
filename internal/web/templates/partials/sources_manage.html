@@ -89,7 +89,8 @@
 {{end}}
 
 {{/* The line under the heading, re-rendered out of band by every mutation. */}}
-{{define "sourceSummary"}}<p class="mg-sub" id="srcSummary"{{if .OOB}} hx-swap-oob="true"{{end}}>{{.Summary}}</p>{{end}}
+{{define "sourceSummary"}}<p class="mg-sub" id="srcSummary"{{if .OOB}} hx-swap-oob="true"{{end}}>{{.Summary}}{{if .StatsPending}}
+  <span class="mg-statsnote" data-stats-pending><span data-stats-load role="status">Loading stats</span><span data-stats-fail role="alert" hidden>Could not load stats <button class="clk-btn clk-btn--link" type="button" hx-get="/sources/live?page=manage" hx-swap="none">Retry</button></span></span>{{end}}</p>{{end}}
 
 {{/* The tag box: a chip per tag on a live source, with how many live sources
      carry it. It is re-sent out of band after a mutation, so the counts stay
@@ -225,6 +226,6 @@
 {{/* The answer to a refresh after an ingestion run starts or ends: the status
      block and counts, the running note, and every row that has no open editor,
      all out of band so an editor in progress is never swapped. */}}
-{{define "sourceLiveManage"}}{{template "sourceOOB" .}}{{template "ingestNote" .LiveNote}}{{range .Rows}}{{if .OOB}}{{template "sourceItem" .}}{{end}}{{end}}{{end}}
+{{define "sourceLiveManage"}}{{template "sourceOOB" .}}{{template "ingestNote" .LiveNote}}{{range .Rows}}{{if .OOB}}{{template "sourceItem" .}}{{end}}{{end}}{{range .Facts}}{{template "sourceFacts" .}}{{end}}{{end}}
 
 {{define "sourceOOB"}}{{if .Counts.OOB}}{{template "sourceSummary" .Counts}}{{template "sourcesAttention" .Attention}}{{template "listbox" .Counts.ViewMenu}}{{template "sourceTagBox" .}}{{template "sourceNavBadge" .Counts}}{{end}}{{end}}

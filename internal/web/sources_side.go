@@ -15,6 +15,9 @@ import (
 // sideData is the read-only panel beside an open editor: the source's last 30
 // days and its recent fetch attempts. Nil while a source is being added.
 type sideData struct {
+	// ID names the facts block for an out-of-band fill.
+	ID  string
+	OOB bool
 	// Status is the explanation of the source's health, with the last fetch.
 	Status string
 	// Never is a source that has not been fetched: signal and activity read as
@@ -53,7 +56,7 @@ type histRow struct {
 // side builds the editor's panel from the row (with its stats applied) and the
 // feed's health.
 func (r *feedRowData) side(h store.FeedHealth, now time.Time) *sideData {
-	s := &sideData{Stats: r.Stats, Never: r.State == feedStateNever}
+	s := &sideData{ID: r.ID, Stats: r.Stats, Never: r.State == feedStateNever}
 
 	switch r.State {
 	case feedStateOK:
@@ -69,7 +72,11 @@ func (r *feedRowData) side(h store.FeedHealth, now time.Time) *sideData {
 		s.Status += " Last fetch " + agoPhrase(h.LastFetch, now) + "."
 	}
 
-	s.ItemsText = r.Stats.PerWeekText + " per week"
+	perWeek := r.Stats.PerWeekText
+	if r.Stats.Pending {
+		perWeek = "0"
+	}
+	s.ItemsText = perWeek + " per week"
 	if r.Stats.LastPhrase != "" {
 		s.ItemsText += ", last item " + r.Stats.LastPhrase
 	}

@@ -287,7 +287,7 @@ func TestOverviewSectionsDrawTheIcon(t *testing.T) {
 	alphaID := putIcon(t, db, "https://alpha.test/feed", "a1", false)
 	betaID := putIcon(t, db, "https://beta.test/feed", "b1", false)
 
-	out := get(t, w, "/sources")
+	out := getFilled(t, w, "/sources")
 	// Alpha is in volume, signal rows, the best callout and slowest; Beta in the
 	// noisy callout, so every list carries an icon tile.
 	if got := strings.Count(out, `src="/icons/`+alphaID+`?v=a1"`); got < 4 {
@@ -300,7 +300,7 @@ func TestOverviewSectionsDrawTheIcon(t *testing.T) {
 	if !strings.Contains(slow, `src="/icons/`+betaID+`?v=b1" alt="" width="14" height="14"`) {
 		t.Errorf("slowest rows lack the 18px icon; section=%.600s", slow)
 	}
-	live := get(t, w, "/sources/live?page=overview")
+	live := getFilled(t, w, "/sources/live?page=overview")
 	if !hasIconImg(live, alphaID) {
 		t.Error("the live Overview lacks the icon")
 	}

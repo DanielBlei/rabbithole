@@ -484,7 +484,7 @@ func TestSourcesDataWithStats(t *testing.T) {
 		return feedRowData{}
 	}
 
-	d, err := w.sourcesData(t.Context(), "", true)
+	d, err := w.sourcesData(t.Context(), "", statsWait)
 	if err != nil {
 		t.Fatalf("sourcesData: %v", err)
 	}
@@ -494,6 +494,12 @@ func TestSourcesDataWithStats(t *testing.T) {
 	if b := rowOf(d, "Beta"); len(b.Stats.Spark) != 8 || b.Stats.PerWeek != 0 || !b.Stats.Last.IsZero() {
 		t.Errorf("Beta stats = %+v", b.Stats)
 	}
+}
+
+func getFilled(t *testing.T, w *Web, path string) string {
+	t.Helper()
+	get(t, w, "/sources/live?page=overview")
+	return get(t, w, path)
 }
 
 // The Library page has no use for stats, so it neither reads nor fills them.
@@ -518,7 +524,71 @@ func TestSourcesPageDataLibrarySkipsStats(t *testing.T) {
 	if _, err := w.sourcesPageData(t.Context(), "", "manage"); err != nil {
 		t.Fatalf("sourcesPageData: %v", err)
 	}
-	if !w.srcStats.ok {
-		t.Error("the Manage page did not compute stats")
+	if w.srcStats.ok {
+		t.Error("the Manage page waited for stats")
 	}
+	if _, err := w.sourcesData(t.Context(), "", statsWait); err != nil {
+		t.Fatalf("sourcesData: %v", err)
+	}
+	if !w.srcStats.ok {
+		t.Error("a waited read did not compute stats")
+	}
+}
+
+func TestColdSourcesPagesDrawPlaceholders(t *testing.T) {
+	for _, page := range []struct{ path, name string }{{"/sources", "overview"}, {"/sources/manage", "manage"}} {
+		w, _ := overviewSectionsWeb(t)
+		out := get(t, w, page.path)
+		if w.srcStats.ok {
+			t.Errorf("%s waited for the stats", page.name)
+		}
+		wantAttrs(t, page.name+" listener", tagWith(t, out, "hx-get", "/sources/live?page="+page.name),
+			map[string]string{"hx-trigger": "sources-ingest-change from:body, load", "hx-swap": "none"})
+		mustContain(t, page.name, out, `data-stats-pending`, `class="sk`)
+		mustNotContain(t, page.name, out, "items/week</span>", `data-perweek="3.375"`, "all healthy")
+	}
+}
+
+// Fetch times do not need the aggregate, so a cold page still shows them.
+func TestColdOverviewKeepsWhatItCanKnow(t *testing.T) {
+	w, _ := overviewSectionsWeb(t)
+	out := get(t, w, "/sources")
+	mustContain(t, "overview", out,
+		`<p class="ov-brief">4 sources.</p>`, "Checking which sources have gone quiet",
+		`aria-label="Loading volume"`, `aria-label="Loading signal"`,
+		`hx-get="/sources/live?page=overview"`, "Could not load volume.", "Could not load signal.",
+		`aria-label="Average 2.0 s"`)
+	mustNotContain(t, "overview", out, "Nothing failing.", "Nothing scored yet", "Nothing fetched yet")
+}
+
+func TestFillLandsAndTheNextPageIsWhole(t *testing.T) {
+	w, _ := overviewSectionsWeb(t)
+	fill := get(t, w, "/sources/live?page=overview")
+	if !w.srcStats.ok {
+		t.Fatal("the fill did not compute the stats")
+	}
+	mustContain(t, "fill", fill, `id="srcOverview"`, "items/week", "Alpha brings the most items")
+	mustNotContain(t, "fill", fill, "data-stats-pending")
+
+	page := get(t, w, "/sources/manage")
+	mustNotContain(t, "warm manage", page, "data-stats-pending", "sources-ingest-change from:body, load")
+	mustContain(t, "warm manage", page, `data-perweek="3.375"`)
+}
+
+func TestManageFillReachesRowsAndOpenFacts(t *testing.T) {
+	w, db := overviewSectionsWeb(t)
+	alpha, beta := feedID(t, db, "Alpha"), feedID(t, db, "Beta")
+
+	cold := get(t, w, "/sources/manage?feed="+alpha)
+	mustContain(t, "cold manage", cold, `class="mg-statsnote"`, `id="facts-`+alpha+`"`,
+		`aria-label="Loading stored items"`, `aria-label="Loading signal"`, `aria-label="Loading reader activity"`)
+	if w.srcStats.ok {
+		t.Fatal("the cold page waited for the stats")
+	}
+
+	fill := get(t, w, "/sources/live?page=manage&open="+alpha)
+	wantAttrs(t, "facts", tagWith(t, fill, "id", "facts-"+alpha), map[string]string{"hx-swap-oob": "true"})
+	wantAttrs(t, "Beta row", tagWith(t, fill, "id", "src-"+beta), map[string]string{"hx-swap-oob": "true"})
+	mustContain(t, "fill", fill, "per week", "read, ")
+	mustNotContain(t, "fill", fill, `id="ed-`+alpha+`"`, `id="src-`+alpha+`"`, "data-stats-pending", "mg-statsnote")
 }

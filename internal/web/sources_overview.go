@@ -54,8 +54,10 @@ type overviewData struct {
 	// Quiet lists the ok sources with no new item for quietDays days or more.
 	Quiet []ovQuiet
 	// AllClear is set when nothing is failing, flaky, gone quiet or waiting
-	// for a first run.
+	// for a first run. It is never set while Pending.
 	AllClear bool
+	// Pending draws the quiet list, Volume, Signal and the brief's tail as placeholders.
+	Pending bool
 	// LastRun is how long ago the newest finished run ended, empty when there
 	// is none or a run is still going.
 	LastRun string
@@ -245,22 +247,26 @@ func overviewFrom(data sourcesData) overviewData {
 	ov.RateText = ratePercent(okTicks, total)
 	ov.RateOK, ov.RateTotal = okTicks, total
 
+	ov.Pending = data.StatsPending
 	ov.addStats(data.Rows)
 
 	attention := len(ov.Failing) + len(ov.Flaky) + len(ov.Quiet)
-	ov.Brief = fmt.Sprintf("%s, ", plural(ov.Total, "source", "sources"))
-	if attention == 0 {
-		ov.Brief += "all healthy."
-	} else {
+	ov.Brief = plural(ov.Total, "source", "sources")
+	switch {
+	case ov.Pending && attention == 0:
+		ov.Brief += "."
+	case attention == 0:
+		ov.Brief += ", all healthy."
+	default:
 		verb := "need"
 		if attention == 1 {
 			verb = "needs"
 		}
-		ov.Brief += fmt.Sprintf("%d %s attention.", attention, verb)
+		ov.Brief += fmt.Sprintf(", %d %s attention.", attention, verb)
 	}
 	ov.Brief += ov.briefTail()
 
-	ov.AllClear = len(ov.Failing) == 0 && len(ov.Flaky) == 0 && len(ov.Quiet) == 0 && len(ov.Never) == 0
+	ov.AllClear = !ov.Pending && len(ov.Failing) == 0 && len(ov.Flaky) == 0 && len(ov.Quiet) == 0 && len(ov.Never) == 0
 	if !ingest.Running && ingest.Status != "none" {
 		ov.LastRun = ingest.When
 	}
@@ -537,9 +543,12 @@ func (ov *overviewData) addStats(rows []feedRowData) {
 		}
 		active = append(active, r)
 	}
+	ov.Slowest = slowestOf(active)
+	if ov.Pending {
+		return
+	}
 	ov.Volume = volumeRows(active)
 	ov.Signal = signalOf(active)
-	ov.Slowest = slowestOf(active)
 }
 
 // volumeRows lists the sources by stored items per week, most first.

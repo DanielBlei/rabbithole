@@ -111,6 +111,12 @@
           </div>
         </li>
         {{- end}}
+        {{- if .Overview.Pending}}
+        <li class="ov-att ov-att--info" data-stats-pending>
+          <span class="ov-att__dot" aria-hidden="true"></span>
+          <div class="ov-att__b"><div class="ov-att__d">Checking which sources have gone quiet</div></div>
+        </li>
+        {{- end}}
       </ul>
       {{- end}}
     </div>
@@ -124,7 +130,9 @@
       </button>
     </header>
     <div class="ov-body" id="ovVolBody" data-ov-content>
-      {{- if .Overview.Volume}}
+      {{- if .Overview.Pending}}
+      {{template "statsPending" "volume"}}
+      {{- else if .Overview.Volume}}
       <div>
         <ul class="ov-list ov-volume-list">
           {{- range .Overview.Volume}}
@@ -154,7 +162,9 @@
       </button>
     </header>
     <div class="ov-body" id="ovSigBody" data-ov-content>
-      {{- if .Overview.Signal.Scored}}
+      {{- if .Overview.Pending}}
+      {{template "statsPending" "signal"}}
+      {{- else if .Overview.Signal.Scored}}
       <div>
         {{- if or .Overview.Signal.Best .Overview.Signal.Noisy}}
         <div class="ov-calls">
@@ -262,6 +272,15 @@
 
 {{/* Stands in for the Library sections until the library has loaded, then
      replaces itself with them. The ask is bounded server side. */}}
+{{/* Placeholder until the fill request (the sources-live listener) lands;
+     static/js/sources.js swaps in the retry when it fails. */}}
+{{define "statsPending"}}
+<div class="ov-pend" data-stats-pending>
+  <div data-stats-load role="status" aria-label="Loading {{.}}"><span class="sk" aria-hidden="true"></span><span class="sk" aria-hidden="true"></span><span class="sk" aria-hidden="true"></span></div>
+  <p class="ov-none" data-stats-fail role="alert" hidden>Could not load {{.}}. <button class="clk-btn clk-btn--link" type="button" hx-get="/sources/live?page=overview" hx-swap="none">Retry</button></p>
+</div>
+{{end}}
+
 {{define "ovLibPending"}}
 <section class="stp-group ov-fold" id="ovLibPending" aria-labelledby="ovSug" aria-live="polite" hx-get="{{.}}" hx-trigger="load delay:1500ms" hx-swap="outerHTML">
   <header class="stp-group__h">
