@@ -171,7 +171,8 @@ type Web struct {
 	// now is the clock the Sources page reads; nil is time.Now.
 	now      func() time.Time
 	srcStats statsCache // per-source volume and signal, shared by every Sources response
-	undo     undoLog    // recent Manage changes their Undo toast can reverse
+	feed     feedCache
+	undo     undoLog // recent Manage changes their Undo toast can reverse
 
 	sessions *sessionStore // logged-in browsers, in memory: a restart logs everyone out
 	imports  *importPlanStore
@@ -239,6 +240,10 @@ func (s *Web) SetBriefFetcher(f decisionbrief.Fetcher) { s.briefs.SetFetcher(f) 
 // nothing else from it, so they keep rendering.
 func (s *Web) pagePromptUser(ctx context.Context) string {
 	cfg, _, err := s.src.Active(ctx)
+	return promptUserFrom(cfg, err)
+}
+
+func promptUserFrom(cfg config.Config, err error) string {
 	if err != nil {
 		log.Warn().Err(err).Msg("run config unreadable; using the default prompt user")
 		return promptUser("")
@@ -246,7 +251,6 @@ func (s *Web) pagePromptUser(ctx context.Context) string {
 	return promptUser(cfg.User)
 }
 
-// groupedParam keeps only the values groupedView understands.
 func groupedParam(param string) string {
 	if param == "0" || param == "1" {
 		return param
@@ -254,17 +258,15 @@ func groupedParam(param string) string {
 	return ""
 }
 
-// groupedView resolves whether the feed groups items by story: an explicit
-// grouped=1 or grouped=0 wins, otherwise the configured default applies (on
-// when unset or when the config cannot be read).
-func (s *Web) groupedView(ctx context.Context, param string) bool {
+// An explicit grouped=1 or 0 wins; otherwise the config default applies (on when
+// unset or unreadable).
+func groupedFrom(cfg config.Config, err error, param string) bool {
 	switch param {
 	case "1":
 		return true
 	case "0":
 		return false
 	}
-	cfg, _, err := s.src.Active(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("run config unreadable; grouping stories by default")
 		return true
@@ -783,7 +785,12 @@ func parseFeedQuery(q url.Values) feedQuery {
 	}
 }
 
-// since the stat tiles and the pager both read it.
+// maxSpeculativePage bounds the speculative row read; it also keeps the offset
+// from overflowing.
+const maxSpeculativePage = 10000
+
+// feedPage reads the asked page's rows beside the tally, and again only when the
+// page is past the end.
 func (s *Web) feedPage(
 	ctx context.Context,
 	fq feedQuery,
@@ -791,12 +798,30 @@ func (s *Web) feedPage(
 	if len(fq.filter.Statuses) == 0 {
 		return nil, store.Tally{}, 1, nil
 	}
-	if tally, err = s.db.Tally(ctx, fq.filter, highSignalScore); err != nil {
+	g := newFanout(ctx)
+	var asked []store.ItemRow
+	g.do(func(ctx context.Context) (err error) {
+		tally, err = s.db.Tally(ctx, fq.filter, highSignalScore)
+		return err
+	})
+	speculate := fq.page <= maxSpeculativePage
+	if speculate {
+		g.do(func(ctx context.Context) (err error) {
+			f := fq.filter
+			f.Offset = (fq.page - 1) * fq.size
+			asked, err = s.db.List(ctx, f)
+			return err
+		})
+	}
+	if err = g.wait(); err != nil {
 		return nil, store.Tally{}, 0, err
 	}
 	page = min(fq.page, pageCount(tally.Count, fq.size))
 	if tally.Count == 0 {
 		return nil, tally, page, nil
+	}
+	if speculate && page == fq.page {
+		return asked, tally, page, nil
 	}
 	f := fq.filter
 	f.Offset = (page - 1) * fq.size
@@ -806,38 +831,94 @@ func (s *Web) feedPage(
 	return rows, tally, page, nil
 }
 
+type feedChips struct {
+	counts    []store.SourceCount
+	tags      []string
+	available int // items the filter selects before status
+}
+
+func (s *Web) feedChipsFor(ctx context.Context, pool store.ListFilter) (feedChips, error) {
+	var c feedChips
+	ver := s.feedVersion(ctx)
+	g := newFanout(ctx)
+	g.do(func(ctx context.Context) (err error) {
+		c.counts, err = s.sourceCounts(ctx, ver)
+		return err
+	})
+	g.do(func(ctx context.Context) (err error) {
+		c.tags, err = s.tagOptions(ctx, ver)
+		return err
+	})
+	g.do(func(ctx context.Context) error {
+		if n, err := s.poolCount(ctx, ver, pool); err == nil {
+			c.available = n
+		}
+		return nil
+	})
+	return c, g.wait()
+}
+
 func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	fq := parseFeedQuery(q)
 
-	// Every status chip cleared means nothing to show, and feedPage skips the
-	// query rather than pass an empty Statuses set, which List reads as "no
-	// status filter" (all).
-	rows, tally, page, err := s.feedPage(r.Context(), fq)
+	// Independent reads run together. Chips come from the store, not the rows, so
+	// picking one never hides the way back. feedPage skips the query on an empty
+	// Statuses set, which List reads as "all".
+	var (
+		rows   []store.ItemRow
+		tally  store.Tally
+		page   int
+		chips  feedChips
+		cfg    config.Config
+		cfgErr error
+		chrome chromeData
+	)
+	g := newFanout(r.Context())
+	g.do(func(ctx context.Context) (err error) {
+		rows, tally, page, err = s.feedPage(ctx, fq)
+		return err
+	})
+	g.do(func(ctx context.Context) (err error) {
+		chips, err = s.feedChipsFor(ctx, fq.pool)
+		return err
+	})
+	g.do(func(ctx context.Context) error {
+		cfg, _, cfgErr = s.src.Active(ctx)
+		return nil
+	})
+	g.do(func(ctx context.Context) error {
+		chrome = s.chrome(ctx)
+		return nil
+	})
+	if err := g.wait(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	matching := tally.Count
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	counts, tagOptions := chips.counts, chips.tags
 
-	// The chips offer what the store holds, not what this render returned:
-	// options drawn from the rows would vanish as soon as you picked one, and
-	// there'd be no way back to the feed you just filtered out.
-	counts, err := s.db.Sources(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	items := toRows(rows)
+	ids := rowIDs(items)
+	grouped := groupedFrom(cfg, cfgErr, q.Get("grouped"))
+	var (
+		clusters []store.StoryCluster
+		cerr     error
+	)
+	g = newFanout(r.Context())
+	g.do(func(ctx context.Context) error {
+		s.applyBriefs(ctx, items, ids)
+		return nil
+	})
+	if grouped {
+		g.do(func(ctx context.Context) error {
+			clusters, cerr = s.db.StoryClustersForItems(ctx, ids)
+			return nil
+		})
 	}
-	tagOptions, err := s.db.Tags(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	items := s.toRows(r.Context(), rows)
-	grouped := s.groupedView(r.Context(), q.Get("grouped"))
+	_ = g.wait()
 	groups := []feedGroup(nil)
 	if grouped {
-		clusters, cerr := s.db.StoryClustersForItems(r.Context(), rowIDs(items))
 		if cerr != nil {
 			log.Warn().Err(cerr).Msg("loading story clusters for the feed")
 			grouped = false
@@ -848,15 +929,14 @@ func (s *Web) handleFeed(w http.ResponseWriter, r *http.Request) {
 			groups = toFeedGroups(items, clusters)
 		}
 	}
-	chrome := s.chrome(r.Context())
 	data := pageData{
 		Title:      "The Rabbit Hole",
 		Active:     "feed",
 		Chrome:     chrome,
-		PromptUser: s.pagePromptUser(r.Context()),
+		PromptUser: promptUserFrom(cfg, cfgErr),
 		// Every narrowing filter belongs in the pool count: "available" is
 		// how many items the bar's selection matches.
-		Stats:              s.stats(r, tally, len(counts), fq.pool),
+		Stats:              stats(tally, len(counts), chips.available),
 		Matching:           matching,
 		Sources:            pickChips(sourceNames(counts), fq.pickedSources),
 		SourcesPick:        worn(fq.pickedSources, "All"),
@@ -1266,13 +1346,11 @@ func (s *Web) handleRate(w http.ResponseWriter, r *http.Request) {
 // stats computes the dashboard tiles. HighSignal and AvgScore cover every
 // match, not just the page shown. SourcesActive is
 // the number of distinct sources in the store. Available is the total item
-// count under the active source/date selection (pool stat via Store.Count,
-// passed in as countFilter), regardless of triage status.
-func (s *Web) stats(r *http.Request, t store.Tally, sourcesActive int, countFilter store.ListFilter) statsData {
-	st := statsData{SourcesActive: sourcesActive, HighThreshold: highSignalScore, HighSignal: t.High}
-
-	if n, err := s.db.Count(r.Context(), countFilter); err == nil {
-		st.Available = n
+// count under the active source/date selection, regardless of triage status.
+func stats(t store.Tally, sourcesActive, available int) statsData {
+	st := statsData{
+		SourcesActive: sourcesActive, HighThreshold: highSignalScore, HighSignal: t.High,
+		Available: available,
 	}
 	if t.Scored > 0 {
 		st.AvgScore = float64(t.ScoreSum) / float64(t.Scored)
@@ -1429,19 +1507,13 @@ func toRows(rows []store.ItemRow) []rowData {
 	return out
 }
 
-// toRows builds the feed page's rows and loads every brief state in one query.
-func (s *Web) toRows(ctx context.Context, rows []store.ItemRow) []rowData {
-	out := toRows(rows)
-	ids := make([]string, len(rows))
-	for i, row := range rows {
-		ids[i] = row.ID
-	}
+// applyBriefs writes only each row's Brief, so it can run beside a read of ids.
+func (s *Web) applyBriefs(ctx context.Context, rows []rowData, ids []string) {
 	snaps, err := s.briefs.StatusesByIDs(ctx, ids)
 	if err != nil {
 		logBriefStorageFailure(err, "brief_statuses", "", false)
 	}
-	applyBriefViews(out, snaps, err)
-	return out
+	applyBriefViews(rows, snaps, err)
 }
 
 // toRow builds one row's view model including its brief state, for the
