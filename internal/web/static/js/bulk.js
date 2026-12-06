@@ -254,14 +254,20 @@
       body.replaceChildren.apply(body, Array.prototype.map.call(nextBody.childNodes, function(node){
         return document.importNode(node, true);
       }));
-      rows().forEach(function(row){
-        var draft = drafts.get(row.dataset.id);
-        if (!draft) return;
+      // A row without a note loads its editor on first open, so its draft waits.
+      var waiting = [];
+      function restore(row, draft){
         row.querySelector('.note-input').value = draft.text;
         var editor = row.querySelector('.note-toggle');
         if (editor) editor.checked = draft.editing;
         var tab = row.querySelector('.tg-radio-note');
         if (tab) tab.checked = draft.shown;
+      }
+      rows().forEach(function(row){
+        var draft = drafts.get(row.dataset.id);
+        if (!draft) return;
+        if (row.querySelector('.note-input')) restore(row, draft);
+        else waiting.push({row: row, draft: draft});
       });
       pane.dataset.matching = nextPane.dataset.matching;
       ['statTotal', 'statHigh', 'statAvg'].forEach(function(id){
@@ -269,6 +275,15 @@
         if (cur && next) cur.textContent = next.textContent;
       });
       if (window.htmx) htmx.process(body);
+      waiting.forEach(function(w){
+        var tab = w.row.querySelector('.tg-radio-note');
+        if (!tab) return;
+        w.row.addEventListener('htmx:afterSwap', function(){
+          if (w.row.querySelector('.note-input')) restore(w.row, w.draft);
+        }, {once: true});
+        tab.checked = true;
+        tab.dispatchEvent(new Event('change', {bubbles: true}));
+      });
       feedSearch.apply();
       feedPager.sync(doc);
     });
