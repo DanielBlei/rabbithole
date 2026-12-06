@@ -6,13 +6,17 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DanielBlei/rabbithole/internal/decisionbrief"
+	"github.com/DanielBlei/rabbithole/internal/feeds"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -160,5 +164,54 @@ func TestRowLazyNoteURLEscapesID(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `hx-get="/items/a%20b%2Fc%3F/note"`) {
 		t.Errorf("note URL does not carry the path-escaped id:\n%s", buf.String())
+	}
+}
+
+func TestRowActionsWorkForAnyItemID(t *testing.T) {
+	w := newTestWeb(t)
+	ctx := context.Background()
+	const id = "a b/c?#%"
+	if err := w.db.Record(
+		ctx,
+		[]feeds.Item{{ID: id, Source: "S1", Title: "Odd", Link: "https://x/odd"}},
+		nil,
+		time.Now(),
+	); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	item, err := w.db.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	rd := toRow(item)
+	rd.Brief = unavailableView(id)
+	var buf strings.Builder
+	if err := feedTmpl.ExecuteTemplate(&buf, "row", rd); err != nil {
+		t.Fatal(err)
+	}
+	lazy := getPath(t, w, "/items/"+url.PathEscape(id)+"/note", http.StatusOK)
+
+	posts := regexp.MustCompile(`hx-post="(/items/[^"]+)"`)
+	var paths []string
+	for _, page := range []string{buf.String(), lazy} {
+		for _, m := range posts.FindAllStringSubmatch(page, -1) {
+			paths = append(paths, html.UnescapeString(m[1]))
+		}
+	}
+	if len(paths) != 6 {
+		t.Fatalf("found %d post URLs %v, want seen, hide, two rates, bookmark and the note form", len(paths), paths)
+	}
+	for _, p := range paths {
+		if strings.ContainsAny(strings.Split(p, "/")[2], " ?#") {
+			t.Errorf("URL %q carries the raw id", p)
+		}
+		postForm(t, w, p, url.Values{"score": {"10"}, "note": {"n"}})
+	}
+	got, err := w.db.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.Bookmarked || got.UserNote == nil {
+		t.Errorf("actions did not reach the item: bookmarked=%v note=%v", got.Bookmarked, got.UserNote)
 	}
 }

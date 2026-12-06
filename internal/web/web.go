@@ -606,6 +606,7 @@ type statsData struct {
 // rowData is the per-item view model consumed by partials/row.html.
 type rowData struct {
 	ID         string // item id; scopes the per-row why/note radio group and field ids
+	URLID      string // path-escaped ID, for the row's request URLs
 	Time       string
 	Title      string
 	Link       string
@@ -1555,6 +1556,7 @@ func toRow(row store.ItemRow) rowData {
 	sc, scored := score(row)
 	rd := rowData{
 		ID:         row.ID,
+		URLID:      url.PathEscape(row.ID),
 		Time:       timeOf(row.PublishedAt),
 		Title:      row.Title,
 		Link:       row.Link,
