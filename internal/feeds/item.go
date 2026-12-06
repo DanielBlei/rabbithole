@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -81,6 +80,15 @@ func writeFallbackField(hash interface{ Write([]byte) (int, error) }, name, valu
 	_, _ = hash.Write([]byte(value))
 }
 
+// usableIdentityValue treats whitespace-only identity material as absence while
+// preserving the exact bytes of usable values.
+func usableIdentityValue(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	return value
+}
+
 // hasFeedIdentity reports whether an entry carries a stable feed-provided key.
 // Whitespace-only values are absence, but makeID deliberately receives the exact
 // nonempty values so existing GUID/link IDs remain byte-compatible.
@@ -107,8 +115,4 @@ func selectedIdentityTime(published, updated *time.Time) time.Time {
 		return *updated
 	}
 	return time.Time{}
-}
-
-func describeIdentitySkip(title string) string {
-	return fmt.Sprintf("item %q has no GUID, link, or usable fallback identity material", title)
 }

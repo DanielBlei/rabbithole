@@ -125,7 +125,16 @@ func TestRecordUnchangedScoredItemIsNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByID before: %v", err)
 	}
-	time.Sleep(2 * time.Millisecond)
+	// Pin updated_at to a known earlier value so a write during the no-op
+	// Record is unambiguous, rather than hoping a same-tick read differs.
+	if _, err := db.db.ExecContext(ctx,
+		"UPDATE items SET updated_at = '2020-01-01T00:00:00.000000000Z' WHERE id = ?", item.ID); err != nil {
+		t.Fatalf("pin updated_at: %v", err)
+	}
+	var beforeUpdated time.Time
+	if err := db.queryRow(ctx, "SELECT updated_at FROM items WHERE id = ?", item.ID).Scan(&beforeUpdated); err != nil {
+		t.Fatalf("read before updated_at: %v", err)
+	}
 	if err := db.Record(ctx, []feeds.Item{item}, nil, time.Now()); err != nil {
 		t.Fatalf("unchanged Record: %v", err)
 	}
@@ -137,10 +146,7 @@ func TestRecordUnchangedScoredItemIsNoOp(t *testing.T) {
 		*before.LLMScoreModel != *after.LLMScoreModel || *before.LLMProfileID != *after.LLMProfileID {
 		t.Fatalf("score provenance changed: before=%+v after=%+v", before, after)
 	}
-	var beforeUpdated, afterUpdated time.Time
-	if err := db.queryRow(ctx, "SELECT updated_at FROM items WHERE id = ?", item.ID).Scan(&beforeUpdated); err != nil {
-		t.Fatalf("read before updated_at: %v", err)
-	}
+	var afterUpdated time.Time
 	if err := db.queryRow(ctx, "SELECT updated_at FROM items WHERE id = ?", item.ID).Scan(&afterUpdated); err != nil {
 		t.Fatalf("read after updated_at: %v", err)
 	}
@@ -195,6 +201,22 @@ func TestRecordRejectsAmbiguousIdentityConflict(t *testing.T) {
 		[]DigestEntry{seed(guidRow), seed(linkRow)}, time.Now()); err != nil {
 		t.Fatalf("seed rows: %v", err)
 	}
+	type rowState struct {
+		guid, link, model string
+		score, userScore  int
+	}
+	capture := func(id string) rowState {
+		var state rowState
+		if err := db.queryRow(ctx, `SELECT COALESCE(guid, ''), COALESCE(link, ''),
+			COALESCE(llm_score_model, ''), COALESCE(llm_score, -1), COALESCE(user_score, -1)
+			FROM items WHERE id = ?`, id).Scan(
+			&state.guid, &state.link, &state.model, &state.score, &state.userScore); err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		return state
+	}
+	before := map[string]rowState{guidRow.ID: capture(guidRow.ID), linkRow.ID: capture(linkRow.ID)}
+
 	incoming := feeds.Item{
 		ID: "incoming", GUID: guidRow.GUID, Link: linkRow.Link,
 		Source: "C", Title: "Ambiguous",
@@ -207,12 +229,8 @@ func TestRecordRejectsAmbiguousIdentityConflict(t *testing.T) {
 	}
 	assertItemCount(t, db, 2)
 	for _, id := range []string{guidRow.ID, linkRow.ID} {
-		row, getErr := db.GetByID(ctx, id)
-		if getErr != nil {
-			t.Fatalf("GetByID %s: %v", id, getErr)
-		}
-		if row.LLMScoreModel == nil || *row.LLMScoreModel == "must-not-write" {
-			t.Fatalf("ambiguous write changed row %s: %+v", id, row)
+		if got := capture(id); got != before[id] {
+			t.Fatalf("ambiguous write changed row %s: before=%+v after=%+v", id, before[id], got)
 		}
 	}
 }

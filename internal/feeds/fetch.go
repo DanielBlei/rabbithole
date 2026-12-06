@@ -170,12 +170,20 @@ func fetchOne(ctx context.Context, parser *gofeed.Parser, src Source) ([]Item, s
 // document yields items built exactly like fetched ones. It returns the items
 // and the feed's site address.
 func ParseFeed(src Source, r io.Reader) ([]Item, string, error) {
+	items, site, _, err := ParseFeedWithStats(src, r)
+	return items, site, err
+}
+
+// ParseFeedWithStats is ParseFeed plus the count of entries rejected because
+// they carried no usable identity material, so callers can surface the same
+// diagnostic a live fetch reports.
+func ParseFeedWithStats(src Source, r io.Reader) ([]Item, string, int, error) {
 	feed, err := gofeed.NewParser().Parse(r)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
-	items, _ := itemsFromFeed(src, feed)
-	return items, siteLink(src.URL, feed.Link), nil
+	items, identitySkipped := itemsFromFeed(src, feed)
+	return items, siteLink(src.URL, feed.Link), identitySkipped, nil
 }
 
 // itemsFromFeed builds the stored items for one parsed feed.
@@ -185,26 +193,33 @@ func itemsFromFeed(src Source, feed *gofeed.Feed) ([]Item, int) {
 	for _, it := range feed.Items {
 		published := selectedIdentityTime(it.PublishedParsed, it.UpdatedParsed)
 		dateKind := identityDateKind(it.PublishedParsed, it.UpdatedParsed)
-		summary := it.Description
+		// Normalize identity inputs before deriving an ID: a whitespace-only
+		// GUID or link is absence, not a key (gofeed preserves CDATA whitespace),
+		// while usable values keep their exact bytes.
+		summary := normalizeSummary(it.Description)
 		if summary == "" {
-			summary = it.Content
+			summary = normalizeSummary(it.Content)
 		}
+		guid := usableIdentityValue(it.GUID)
+		link := usableIdentityValue(it.Link)
 		item := Item{
-			GUID:      it.GUID,
+			GUID:      guid,
 			FeedID:    src.ID,
 			Source:    src.Name,
 			Title:     CollapseWhitespace(it.Title),
-			Link:      it.Link,
-			Summary:   cleanSummary(summary),
+			Link:      link,
+			Summary:   truncateSummary(summary),
 			Published: published,
 			DateKind:  dateKind,
 			Tags:      src.Tags,
 		}
-		if hasFeedIdentity(it.GUID, it.Link) {
-			item.ID = makeID(it.GUID, it.Link)
+		if hasFeedIdentity(guid, link) {
+			item.ID = makeID(guid, link)
 		} else {
+			// Hash the complete normalized summary: two entries that differ only
+			// after the model-input limit still need distinct fallback IDs.
 			var ok bool
-			item.ID, ok = makeFallbackID(src.ID, item.Title, item.Summary, dateKind, published)
+			item.ID, ok = makeFallbackID(src.ID, item.Title, summary, dateKind, published)
 			if !ok {
 				identitySkipped++
 				continue
@@ -242,14 +257,24 @@ func CollapseWhitespace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// cleanSummary strips HTML tags, unescapes entities, collapses whitespace,
-// and truncates to summaryLimit so scoring prompts stay small.
-func cleanSummary(s string) string {
+// normalizeSummary strips HTML tags, unescapes entities, and collapses
+// whitespace. Identity consumes this whole form; storage and scoring truncate
+// separately so entries differing only after the limit keep distinct IDs.
+func normalizeSummary(s string) string {
 	s = tagRE.ReplaceAllString(s, " ")
 	s = html.UnescapeString(s)
-	s = CollapseWhitespace(s)
+	return CollapseWhitespace(s)
+}
+
+// truncateSummary caps the summary at summaryLimit so scoring prompts stay small.
+func truncateSummary(s string) string {
 	if len(s) > summaryLimit {
-		s = s[:summaryLimit] + "…"
+		return s[:summaryLimit] + "…"
 	}
 	return s
+}
+
+// cleanSummary returns the prompt-sized normalized summary.
+func cleanSummary(s string) string {
+	return truncateSummary(normalizeSummary(s))
 }

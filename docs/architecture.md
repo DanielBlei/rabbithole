@@ -52,9 +52,9 @@ flowchart TD
     B --> C{inside the<br/>window?}
     C -- no --> D[skip]
     C -- yes --> R[resolve canonical identity<br/>by ID, GUID, and exact link]
-    R --> E{unscored canonical row?}
-    E -- no --> M[persist conservative<br/>identity metadata only]
-    E -- yes --> S[title + source + summary<br/>summary capped at 1500 chars]
+    R --> E{existing score?}
+    E -- no --> S[title + source + summary<br/>summary capped at 1500 chars]
+    E -- yes --> M[persist conservative<br/>identity metadata only]
     S --> F[group into batches<br/>batch_size per request]
     F --> G[send with your profile and<br/>optional feedback snapshot<br/>max_parallel requests in flight]
     G --> H[score 0-10 + a reason,<br/>as JSON of a fixed shape]
