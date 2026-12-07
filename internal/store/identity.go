@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -101,6 +103,17 @@ func (s *Store) ResolveItems(ctx context.Context, items []feeds.Item) ([]ItemIde
 	out := make([]ItemIdentityResolution, 0, len(items))
 	for _, item := range items {
 		rows := collectIdentityRows(byID, byGUID, byLink, item)
+		if len(rows) == 1 && urlReused(item, rows[0]) {
+			// The parser-derived link ID is occupied by a row that has moved off
+			// this URL: a different article now owns it. Reallocate a stable,
+			// distinct identity and resolve that instead of inheriting the row.
+			item = reallocatedIdentity(item)
+			xID, xGUID, xLink, ierr := s.identityRows(ctx, []string{item.ID}, nil, nil)
+			if ierr != nil {
+				return nil, ierr
+			}
+			rows = collectIdentityRows(xID, xGUID, xLink, item)
+		}
 		if len(rows) == 0 {
 			out = append(out, ItemIdentityResolution{
 				Item:        item,
@@ -209,6 +222,37 @@ func guidLinkConflict(item feeds.Item, row *itemIdentityRow) bool {
 	}
 	stored := strings.TrimSpace(row.guid.String)
 	return stored != "" && stored != strings.TrimSpace(item.GUID)
+}
+
+// linkDerivedID reports whether the item's canonical ID is derived from its link
+// alone. Such IDs come from feed parsing, not an explicit canonical key, so they
+// must not be treated as permanent aliases for a URL an article has since left.
+func linkDerivedID(item feeds.Item) bool {
+	return strings.TrimSpace(item.GUID) == "" && strings.TrimSpace(item.Link) != ""
+}
+
+// urlReused reports whether a link-derived item matched row only through its
+// derived ID while row no longer owns the item's current link. That means a new
+// article now occupies the URL, so row's score and user state must not transfer.
+func urlReused(item feeds.Item, row *itemIdentityRow) bool {
+	if !linkDerivedID(item) {
+		return false
+	}
+	return !row.link.Valid || row.link.String != item.Link
+}
+
+// reallocatedIdentity gives a link-derived item whose parser ID collides with a
+// row that moved off its link a distinct, stable canonical ID: the feed-scoped
+// fallback fingerprint when derivable, otherwise a domain-tagged hash. This keeps
+// the new article separate across runs instead of inheriting the moved row.
+func reallocatedIdentity(item feeds.Item) feeds.Item {
+	if id, ok := feeds.FallbackID(item.FeedID, item.Title, item.Summary, item.DateKind, item.Published); ok {
+		item.ID = id
+		return item
+	}
+	sum := sha256.Sum256([]byte("rabbithole.url-reuse.v1\x00" + item.Link + "\x00" + item.Title))
+	item.ID = hex.EncodeToString(sum[:])
+	return item
 }
 
 func collectIdentityRows(
@@ -355,22 +399,22 @@ func (s *Store) recordTx(ctx context.Context, all []feeds.Item, scored []DigestE
 			continue
 		}
 
-		row, err := s.resolveItemTx(ctx, tx, item)
+		row, eff, err := s.resolveItemTx(ctx, tx, item)
 		if err != nil {
 			return err
 		}
 		if row == nil {
-			inserted, err = s.insertItemTx(ctx, stmt, item, entry, hasScore, now, dayStr)
+			inserted, err = s.insertItemTx(ctx, stmt, eff, entry, hasScore, now, dayStr)
 			if err != nil {
 				return err
 			}
 			if !inserted {
-				return fmt.Errorf("item %s disappeared after insert conflict", item.ID)
+				return fmt.Errorf("item %s disappeared after insert conflict", eff.ID)
 			}
 			changed = true
 			continue
 		}
-		updated, err := s.updateItemTx(ctx, tx, item, entry, hasScore, row, now, dayStr)
+		updated, err := s.updateItemTx(ctx, tx, eff, entry, hasScore, row, now, dayStr)
 		if err != nil {
 			return err
 		}
@@ -447,7 +491,7 @@ func (s *Store) insertItemTx(
 	return affected == 1, nil
 }
 
-func (s *Store) resolveItemTx(ctx context.Context, tx *sql.Tx, item feeds.Item) (*itemIdentityRow, error) {
+func (s *Store) queryResolvedRows(ctx context.Context, tx *sql.Tx, item feeds.Item) ([]*itemIdentityRow, error) {
 	query := `SELECT id, guid, link, feed_id, identity_kind, llm_score IS NOT NULL
 		FROM items
 		WHERE id = ?
@@ -476,17 +520,56 @@ func (s *Store) resolveItemTx(ctx context.Context, tx *sql.Tx, item feeds.Item) 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate resolved item %s: %w", item.ID, err)
 	}
+	return out, nil
+}
+
+// resolveItemTx resolves item to at most one persisted row, returning the
+// effective item too: when a parser-derived link ID matches a row that has moved
+// off that link (a new article now occupies the URL), the item is reallocated a
+// stable, distinct identity and resolved under it instead of inheriting the moved
+// row. The returned item carries the ID that must be inserted or updated.
+func (s *Store) resolveItemTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	item feeds.Item,
+) (*itemIdentityRow, feeds.Item, error) {
+	out, err := s.queryResolvedRows(ctx, tx, item)
+	if err != nil {
+		return nil, item, err
+	}
 	if len(out) == 0 {
-		return nil, nil
+		return nil, item, nil
 	}
 	if len(out) > 1 {
-		return nil, fmt.Errorf("%w: item %s matches %d rows", ErrItemIdentityConflict, item.ID, len(out))
+		return nil, item, fmt.Errorf("%w: item %s matches %d rows", ErrItemIdentityConflict, item.ID, len(out))
+	}
+	if urlReused(item, out[0]) {
+		item = reallocatedIdentity(item)
+		alt, altErr := s.queryResolvedRows(ctx, tx, item)
+		if altErr != nil {
+			return nil, item, altErr
+		}
+		switch {
+		case len(alt) == 0:
+			return nil, item, nil
+		case len(alt) > 1:
+			return nil, item, fmt.Errorf("%w: item %s matches %d rows", ErrItemIdentityConflict, item.ID, len(alt))
+		case urlReused(item, alt[0]):
+			return nil, item, fmt.Errorf(
+				"%w: item %s cannot relocate off a reused link",
+				ErrItemIdentityConflict, item.ID,
+			)
+		case guidLinkConflict(item, alt[0]):
+			return nil, item, fmt.Errorf("%w: item %s link %s conflicts with stored guid %s",
+				ErrItemIdentityConflict, item.ID, item.Link, alt[0].guid.String)
+		}
+		return alt[0], item, nil
 	}
 	if guidLinkConflict(item, out[0]) {
-		return nil, fmt.Errorf("%w: item %s link %s conflicts with stored guid %s",
+		return nil, item, fmt.Errorf("%w: item %s link %s conflicts with stored guid %s",
 			ErrItemIdentityConflict, item.ID, item.Link, out[0].guid.String)
 	}
-	return out[0], nil
+	return out[0], item, nil
 }
 
 func (s *Store) updateItemTx(

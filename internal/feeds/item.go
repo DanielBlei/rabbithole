@@ -72,6 +72,13 @@ func makeFallbackID(feedID, title, summary, dateKind string, published time.Time
 	return hex.EncodeToString(hash.Sum(nil)), true
 }
 
+// FallbackID exposes makeFallbackID so a caller that must reallocate an identity
+// (for example, when a parser-derived link ID collides with a row that has moved
+// off that URL) can derive a stable, feed-scoped, distinct canonical ID.
+func FallbackID(feedID, title, summary, dateKind string, published time.Time) (string, bool) {
+	return makeFallbackID(feedID, title, summary, dateKind, published)
+}
+
 func writeFallbackField(hash interface{ Write([]byte) (int, error) }, name, value string) {
 	_, _ = hash.Write([]byte(name))
 	var length [8]byte
