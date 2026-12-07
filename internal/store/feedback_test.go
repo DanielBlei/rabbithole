@@ -202,8 +202,11 @@ func TestRecentFeedbackExcludingMatchesAnyIdentityKey(t *testing.T) {
 			if test.missing != "" && slices.Contains(ids, test.missing) {
 				t.Fatalf("excluded item %s remained in %v", test.missing, ids)
 			}
-			if test.name == "empty" && !slices.Contains(ids, "null-identity") {
-				t.Fatalf("link-less unrated identity was hidden: %v", ids)
+			// The link-less, GUID-less row must stay visible no matter which
+			// identity namespace is excluded; this guards the IS NULL branch of
+			// the exclusion query in every case, not just the empty one.
+			if !slices.Contains(ids, "null-identity") {
+				t.Fatalf("link-less unrated identity was hidden for case %q: %v", test.name, ids)
 			}
 		})
 	}
