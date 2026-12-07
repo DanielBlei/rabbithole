@@ -112,6 +112,10 @@ func (s *Store) ResolveItems(ctx context.Context, items []feeds.Item) ([]ItemIde
 			return nil, fmt.Errorf("%w: item %s matches %d rows", ErrItemIdentityConflict, item.ID, len(rows))
 		}
 		row := rows[0]
+		if guidLinkConflict(item, row) {
+			return nil, fmt.Errorf("%w: item %s link %s conflicts with stored guid %s",
+				ErrItemIdentityConflict, item.ID, item.Link, row.guid.String)
+		}
 		out = append(out, ItemIdentityResolution{
 			Item:                   item,
 			CanonicalID:            row.id,
@@ -192,6 +196,19 @@ func (s *Store) queryIdentityChunk(ctx context.Context, column string, values []
 		return nil, fmt.Errorf("iterate item identities by %s: %w", column, err)
 	}
 	return out, nil
+}
+
+// guidLinkConflict reports whether item matches an existing row only through a
+// shared link while both carry different, nonblank GUIDs. That is an ambiguous
+// identity (two distinct GUIDs on one URL), so it must be rejected rather than
+// silently reusing the row and dropping the incoming GUID. A stored row with no
+// GUID (a pending backfill) or identical GUIDs is not a conflict.
+func guidLinkConflict(item feeds.Item, row *itemIdentityRow) bool {
+	if strings.TrimSpace(item.GUID) == "" || !row.guid.Valid {
+		return false
+	}
+	stored := strings.TrimSpace(row.guid.String)
+	return stored != "" && stored != strings.TrimSpace(item.GUID)
 }
 
 func collectIdentityRows(
@@ -464,6 +481,10 @@ func (s *Store) resolveItemTx(ctx context.Context, tx *sql.Tx, item feeds.Item) 
 	}
 	if len(out) > 1 {
 		return nil, fmt.Errorf("%w: item %s matches %d rows", ErrItemIdentityConflict, item.ID, len(out))
+	}
+	if guidLinkConflict(item, out[0]) {
+		return nil, fmt.Errorf("%w: item %s link %s conflicts with stored guid %s",
+			ErrItemIdentityConflict, item.ID, item.Link, out[0].guid.String)
 	}
 	return out[0], nil
 }

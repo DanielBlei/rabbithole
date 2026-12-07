@@ -315,3 +315,36 @@ func assertItemGUID(t *testing.T, db *Store, id, want string) {
 		t.Fatalf("guid = %+v, want %q", guid, want)
 	}
 }
+
+func TestRecordRejectsDifferentGuidOnSharedLink(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	const link = "https://x.test/recycled"
+	seed := feeds.Item{ID: "g1-row", GUID: "urn:g1", Link: link, Source: "A", Title: "First"}
+	if err := db.Record(ctx, []feeds.Item{seed},
+		[]DigestEntry{{Item: seed, Score: 7, Reason: "seed", Model: "seed"}}, time.Now()); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+
+	// Same URL, different nonblank GUID: an ambiguous identity, not the same item.
+	incoming := feeds.Item{ID: "g2-row", GUID: "urn:g2", Link: link, Source: "B", Title: "Second"}
+	if _, err := db.ResolveItems(ctx, []feeds.Item{incoming}); !errors.Is(err, ErrItemIdentityConflict) {
+		t.Fatalf("ResolveItems error = %v, want ErrItemIdentityConflict", err)
+	}
+	err := db.Record(ctx, []feeds.Item{incoming},
+		[]DigestEntry{{Item: incoming, Score: 9, Reason: "must not write", Model: "must-not-write"}},
+		time.Now())
+	if !errors.Is(err, ErrItemIdentityConflict) {
+		t.Fatalf("Record error = %v, want ErrItemIdentityConflict", err)
+	}
+	assertItemCount(t, db, 1)
+	var guid, model string
+	if err := db.queryRow(ctx,
+		`SELECT COALESCE(guid, ''), COALESCE(llm_score_model, '') FROM items WHERE id = ?`,
+		seed.ID).Scan(&guid, &model); err != nil {
+		t.Fatalf("read stored row: %v", err)
+	}
+	if guid != "urn:g1" || model != "seed" {
+		t.Fatalf("stored row guid=%q model=%q; want unchanged urn:g1 / seed", guid, model)
+	}
+}
