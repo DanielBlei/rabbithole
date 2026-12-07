@@ -348,3 +348,54 @@ func TestRecordRejectsDifferentGuidOnSharedLink(t *testing.T) {
 		t.Fatalf("stored row guid=%q model=%q; want unchanged urn:g1 / seed", guid, model)
 	}
 }
+
+func TestRecordReallocatesLinkDerivedIDAfterMove(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	const (
+		oldURL   = "https://x.test/old"
+		newURL   = "https://x.test/new"
+		sharedID = "link-derived-id"
+	)
+	// Row that was link-derived from oldURL, then gained a GUID and moved. Its
+	// canonical ID stays fixed even though it no longer owns oldURL.
+	moved := feeds.Item{ID: sharedID, GUID: "urn:moved", Link: newURL, FeedID: "feed",
+		Title: "Moved", Summary: "s", Source: "A"}
+	if err := db.Record(ctx, []feeds.Item{moved},
+		[]DigestEntry{{Item: moved, Score: 8, Reason: "seed", Model: "seed"}}, time.Now()); err != nil {
+		t.Fatalf("seed moved row: %v", err)
+	}
+
+	// Write-time resolution (no prior ResolveItems) must still reallocate a
+	// link-only newcomer whose parser ID collides with the moved row.
+	newcomer := feeds.Item{ID: sharedID, Link: oldURL, FeedID: "feed",
+		Title: "Newcomer", Summary: "s", Source: "B"}
+	if err := db.Record(ctx, []feeds.Item{newcomer},
+		[]DigestEntry{{Item: newcomer, Score: 3, Reason: "new", Model: "m"}}, time.Now()); err != nil {
+		t.Fatalf("record newcomer: %v", err)
+	}
+	assertItemCount(t, db, 2)
+
+	rows, err := db.List(ctx, ListFilter{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("List = %d rows, err %v; want 2", len(rows), err)
+	}
+	byLink := map[string]ItemRow{}
+	for _, r := range rows {
+		byLink[r.Link] = r
+	}
+	mv, okM := byLink[newURL]
+	nw, okN := byLink[oldURL]
+	if !okM || !okN {
+		t.Fatalf("want rows at both URLs, got %+v", rows)
+	}
+	if mv.ID != sharedID || mv.LLMScore == nil || *mv.LLMScore != 8 {
+		t.Fatalf("moved row changed: %+v", mv)
+	}
+	if nw.ID == sharedID {
+		t.Fatalf("newcomer reused moved id %q", sharedID)
+	}
+	if nw.LLMScore == nil || *nw.LLMScore != 3 {
+		t.Fatalf("newcomer row = %+v; want its own score 3", nw)
+	}
+}
