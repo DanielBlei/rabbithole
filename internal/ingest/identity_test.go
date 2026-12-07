@@ -419,3 +419,38 @@ func TestRunPersistsScoreForExistingUnscoredItem(t *testing.T) {
 		t.Fatalf("existing unscored item kept score %v, want 6 persisted", row.LLMScore)
 	}
 }
+
+func TestRunBackfillsGUIDFromDuplicateOnlyFeed(t *testing.T) {
+	// Alpha carries only the link; Beta carries the same link plus the only GUID,
+	// so Beta is duplicate-only but still owns identity metadata the canonical
+	// row lacks. It must reach record() so the GUID backfill lands.
+	const (
+		link = "https://x.test/dup"
+		guid = "urn:dup"
+	)
+	alpha := config.Feed{Name: "Alpha", URL: serveRSS(t, linkOnlyRSS("Shared", link))}
+	var betaBody atomic.Value
+	betaBody.Store(feedRSSWithGUID("Shared", guid, link))
+	beta := config.Feed{Name: "Beta", URL: serveDynamicRSS(t, &betaBody)}
+	cfg := testConfig(t, alpha, beta)
+	db := openStore(t, cfg)
+
+	if _, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient}); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+	assertIngestItemCount(t, db, 1)
+
+	// If the GUID was persisted, moving it to a new link follows the same
+	// canonical row. Stale metadata would instead insert a second row.
+	betaBody.Store(feedRSSWithGUID("Shared", guid, "https://x.test/moved"))
+	if _, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient}); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	assertIngestItemCount(t, db, 1)
+	rows, err := db.List(t.Context(), store.ListFilter{})
+	if err != nil || len(rows) != 1 || rows[0].Link != "https://x.test/moved" {
+		t.Fatalf("rows = %+v, err %v; want one row moved to the new link", rows, err)
+	}
+}
