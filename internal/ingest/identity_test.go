@@ -454,3 +454,174 @@ func TestRunBackfillsGUIDFromDuplicateOnlyFeed(t *testing.T) {
 		t.Fatalf("rows = %+v, err %v; want one row moved to the new link", rows, err)
 	}
 }
+
+func TestRunReusedLinkAfterMoveIsSeparateArticle(t *testing.T) {
+	const (
+		oldURL = "https://x.test/shared"
+		newURL = "https://x.test/moved"
+		guid   = "urn:shared"
+	)
+	twoItems := `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Feed</title>
+<item><title>Shared</title><link>` + oldURL + `</link><description>summary</description></item>
+<item><title>Shared with GUID</title><link>` + oldURL + `</link>
+<guid isPermaLink="false">` + guid + `</guid><description>summary</description></item>
+</channel></rss>`
+	var body atomic.Value
+	body.Store(twoItems)
+	cfg := testConfig(t, config.Feed{Name: "Identity", URL: serveDynamicRSS(t, &body)})
+	db := openStore(t, cfg)
+
+	// Backfill the GUID while the article still owns oldURL, then move it.
+	if _, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient}); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+	body.Store(feedRSSWithGUID("Shared", guid, newURL))
+	if _, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient}); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	assertIngestItemCount(t, db, 1)
+	moved, err := db.List(t.Context(), store.ListFilter{})
+	if err != nil || len(moved) != 1 || moved[0].Link != newURL {
+		t.Fatalf("after move rows = %+v err %v; want one row at new URL", moved, err)
+	}
+	movedID, movedScore := moved[0].ID, moved[0].LLMScore
+
+	// A different article now publishes at the vacated URL. It must become its
+	// own row and must not inherit the moved article's identity or score.
+	body.Store(linkOnlyRSS("Different article", oldURL))
+	out, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient})
+	if err != nil {
+		t.Fatalf("third Run: %v", err)
+	}
+	if out.Scored != 1 {
+		t.Fatalf("third Run scored %d, want 1 (new article at reused URL)", out.Scored)
+	}
+	assertIngestItemCount(t, db, 2)
+	rows, err := db.List(t.Context(), store.ListFilter{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %d err %v; want 2", len(rows), err)
+	}
+	byLink := map[string]store.ItemRow{}
+	for _, r := range rows {
+		byLink[r.Link] = r
+	}
+	a, okA := byLink[newURL]
+	b, okB := byLink[oldURL]
+	if !okA || !okB {
+		t.Fatalf("want rows at both %s and %s, got %+v", newURL, oldURL, rows)
+	}
+	if a.ID != movedID {
+		t.Fatalf("moved row id changed: %q -> %q", movedID, a.ID)
+	}
+	if b.ID == movedID {
+		t.Fatalf("new article reused moved row id %q at the vacated URL", movedID)
+	}
+	if a.LLMScore == nil || movedScore == nil || *a.LLMScore != *movedScore {
+		t.Fatalf("moved article score changed: before %v after %v", movedScore, a.LLMScore)
+	}
+	if b.LLMScore == nil {
+		t.Fatalf("new article at the reused URL was not scored")
+	}
+}
+
+// reconcileOrderCase seeds one persisted row and runs two feeds (Alpha: GUID at a
+// new link, Beta: the same GUID at the row's existing link) in the given order.
+func reconcileOrderCase(t *testing.T, alphaFirst, scored bool) {
+	t.Helper()
+	const (
+		rowID   = "reconcile-row"
+		oldURL  = "https://x.test/old"
+		newURL  = "https://x.test/new"
+		sharedG = "urn:shared-guid"
+	)
+	alpha := config.Feed{Name: "Alpha", URL: serveRSS(t, feedRSSWithGUID("Alpha", sharedG, newURL))}
+	beta := config.Feed{Name: "Beta", URL: serveRSS(t, feedRSSWithGUID("Beta", sharedG, oldURL))}
+	feedsOrder := []config.Feed{alpha, beta}
+	if !alphaFirst {
+		feedsOrder = []config.Feed{beta, alpha}
+	}
+	cfg := testConfig(t, feedsOrder...)
+	db := openStore(t, cfg)
+
+	seed := feeds.Item{ID: rowID, Link: oldURL, Source: "seed", Title: "Seed"}
+	var seedScores []store.DigestEntry
+	if scored {
+		seedScores = []store.DigestEntry{{Item: seed, Score: 7, Reason: "seed", Model: "seed"}}
+	}
+	if err := db.Record(t.Context(), []feeds.Item{seed}, seedScores, time.Now()); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+
+	out, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient})
+	if err != nil {
+		t.Fatalf("Run(alphaFirst=%v): %v", alphaFirst, err)
+	}
+	wantScored := 0
+	if !scored {
+		wantScored = 1
+	}
+	if out.Scored != wantScored {
+		t.Fatalf("Run(alphaFirst=%v) scored=%d, want %d", alphaFirst, out.Scored, wantScored)
+	}
+	assertIngestItemCount(t, db, 1)
+	rows, err := db.List(t.Context(), store.ListFilter{})
+	if err != nil || len(rows) != 1 || rows[0].ID != rowID {
+		t.Fatalf("Run(alphaFirst=%v) rows=%+v err=%v; want single row %q", alphaFirst, rows, err, rowID)
+	}
+	if scored && (rows[0].LLMScore == nil || *rows[0].LLMScore != 7) {
+		t.Fatalf("Run(alphaFirst=%v): persisted score changed: %v, want 7", alphaFirst, rows[0].LLMScore)
+	}
+	if !scored && rows[0].LLMScore == nil {
+		t.Fatalf("Run(alphaFirst=%v): unscored row was not scored during reconcile", alphaFirst)
+	}
+	// A probe carrying only the shared GUID must resolve to the persisted row,
+	// proving reconciliation backfilled the GUID onto the existing row.
+	probe, err := db.ResolveItems(t.Context(), []feeds.Item{{
+		ID: "probe", GUID: sharedG, Link: "https://x.test/elsewhere",
+	}})
+	if err != nil || len(probe) != 1 || !probe[0].Exists || probe[0].CanonicalID != rowID {
+		t.Fatalf("Run(alphaFirst=%v) guid probe=%+v err=%v; GUID not reconciled onto %q",
+			alphaFirst, probe, err, rowID)
+	}
+}
+
+func TestRunReconcilesProvisionalOwnerWithScoredPersistedRow(t *testing.T) {
+	for _, alphaFirst := range []bool{true, false} {
+		reconcileOrderCase(t, alphaFirst, true)
+	}
+}
+
+func TestRunReconcilesProvisionalOwnerWithUnscoredPersistedRow(t *testing.T) {
+	for _, alphaFirst := range []bool{true, false} {
+		reconcileOrderCase(t, alphaFirst, false)
+	}
+}
+
+func TestRunRejectsTwoPersistedIdentityOwners(t *testing.T) {
+	// An incoming item that points at two distinct persisted rows is a genuine
+	// conflict: the run must abort instead of guessing or writing a partial row.
+	cfg := testConfig(t, config.Feed{
+		Name: "Conflict", URL: serveRSS(t, feedRSSWithGUID("X", "urn:x", "https://x.test/y")),
+	})
+	db := openStore(t, cfg)
+	p1 := feeds.Item{ID: "p1", GUID: "urn:x", Source: "A", Title: "p1"}
+	p2 := feeds.Item{ID: "p2", Link: "https://x.test/y", Source: "B", Title: "p2"}
+	if err := db.Record(t.Context(), []feeds.Item{p1, p2},
+		[]store.DigestEntry{
+			{Item: p1, Score: 5, Reason: "a", Model: "m"},
+			{Item: p2, Score: 5, Reason: "b", Model: "m"},
+		}, time.Now()); err != nil {
+		t.Fatalf("seed rows: %v", err)
+	}
+	_, _, err := runWithScorer(t, t.Context(), cfg, db, fixedResolver(&staticScorer{}, nil),
+		Options{Record: true, Client: loopbackClient})
+	if !errors.Is(err, store.ErrItemIdentityConflict) {
+		t.Fatalf("Run error = %v, want ErrItemIdentityConflict", err)
+	}
+	assertIngestItemCount(t, db, 2)
+}
