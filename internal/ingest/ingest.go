@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -195,117 +196,231 @@ func run(
 	var candidates []feeds.Item
 	// feedOfItem maps each candidate back to the active feed it came from, so
 	// the post-scoring pass can attribute a score to exactly one feed without
-	// trusting the item's Source label. The pre-pass claims Item.ID first-wins,
-	// so every key here has exactly one owner.
+	// trusting the item's Source label. Observations of one article are grouped
+	// under a single canonical row, so every key here has exactly one owner.
 	feedOfItem := make(map[string]int)
-	// Canonical IDs are the in-run claim. Resolution may map different incoming
-	// IDs, GUIDs, or links to one existing row; scoring and persistence must
-	// both see that as one article. First feed in active order keeps the item.
-	seenCanonicalIDs := make(map[string]struct{})
-	identityOwnersByID := make(map[string]string)
-	identityOwnersByGUID := make(map[string]string)
-	identityOwnersByLink := make(map[string]string)
+
+	// Observation of one filtered item against its resolved identity. Resolution
+	// may point at a persisted row (Exists) or, for a brand-new item, carry a
+	// provisional canonical ID (its parser-derived ID) that the database does not
+	// store yet.
+	type observation struct {
+		feed int
+		item feeds.Item
+		res  store.ItemIdentityResolution
+	}
+	var observations []observation
+
+	// Filter and resolve each feed independently; grouping is decided only after
+	// every feed is resolved, so cross-feed duplicates reconcile the same way
+	// regardless of feed processing order.
 	for i, f := range active {
 		feedItems := results[i].Items
-		if len(feedItems) == 0 {
-			continue
-		}
-		p := preparedFeed{start: time.Now(), raw: len(feedItems)}
-
-		// Each feed filters against its own resolved window, so a firehose can
-		// run a tight lookback while a rarely-updated blog keeps a wide one.
-		fresh := filterByAge(feedItems, f.Since)
-		p.aged = len(fresh)
-
-		// Then the per-feed cap, newest first, so one prolific feed can't eat
-		// the run's whole scoring budget.
-		fresh = capNewest(fresh, f.MaxItems)
-		p.fetched = len(fresh)
-
-		resolutions, err := db.ResolveItems(ctx, fresh)
-		if err != nil {
-			return Outcome{}, err
-		}
-		deduped := fresh[:0:0]
-		for _, resolution := range resolutions {
-			item := resolution.Item
-			canonicalID := resolution.CanonicalID
-			matchedOwners := make(map[string]struct{}, 3)
-			identityKeys := []struct {
-				key    string
-				owners map[string]string
-			}{
-				{key: item.ID, owners: identityOwnersByID},
-				{key: item.GUID, owners: identityOwnersByGUID},
-				{key: item.Link, owners: identityOwnersByLink},
-			}
-			for _, identity := range identityKeys {
-				if identity.key == "" {
-					continue
+		p := preparedFeed{raw: len(feedItems)}
+		if len(feedItems) > 0 {
+			p.start = time.Now()
+			fresh := filterByAge(feedItems, f.Since)
+			p.aged = len(fresh)
+			fresh = capNewest(fresh, f.MaxItems)
+			p.fetched = len(fresh)
+			if len(fresh) > 0 {
+				resolutions, rerr := db.ResolveItems(ctx, fresh)
+				if rerr != nil {
+					return Outcome{}, rerr
 				}
-				if owner, exists := identity.owners[identity.key]; exists {
-					matchedOwners[owner] = struct{}{}
+				for _, res := range resolutions {
+					observations = append(observations, observation{feed: i, item: res.Item, res: res})
 				}
-			}
-			if len(matchedOwners) > 1 {
-				owners := make([]string, 0, len(matchedOwners))
-				for owner := range matchedOwners {
-					owners = append(owners, owner)
-				}
-				sort.Strings(owners)
-				return Outcome{}, fmt.Errorf(
-					"%w: incoming item %s maps to canonical rows %v",
-					store.ErrItemIdentityConflict, item.ID, owners,
-				)
-			}
-			if len(matchedOwners) == 1 {
-				var owner string
-				for matched := range matchedOwners {
-					owner = matched
-				}
-				if resolution.Exists && owner != canonicalID {
-					return Outcome{}, fmt.Errorf(
-						"%w: incoming item %s maps to existing rows %s and %s",
-						store.ErrItemIdentityConflict, item.ID, owner, canonicalID,
-					)
-				}
-				canonicalID = owner
-			}
-			for _, identity := range identityKeys {
-				if identity.key != "" {
-					identity.owners[identity.key] = canonicalID
-				}
-			}
-			if _, seen := seenCanonicalIDs[canonicalID]; seen {
-				// A later entry can still carry identity metadata the canonical
-				// owner lacks, such as a GUID published after the link was first
-				// seen. Keep it for recording so the backfill resolves to the
-				// existing row instead of a future insert.
-				if resolution.RequiresMetadataUpdate || !resolution.Exists {
-					p.recordItems = append(p.recordItems, item)
-				}
-				continue
-			}
-			seenCanonicalIDs[canonicalID] = struct{}{}
-			deduped = append(deduped, item)
-			if !resolution.Scored {
-				p.scoreItems = append(p.scoreItems, item)
-			} else {
-				p.alreadyScored++
-			}
-			// Unscored items are about to be scored, so they must be recorded
-			// even when their identity metadata is already current.
-			if resolution.RequiresMetadataUpdate || !resolution.Exists || !resolution.Scored {
-				p.recordItems = append(p.recordItems, item)
 			}
 		}
-		p.skipped = len(fresh) - len(deduped) + p.alreadyScored
-		p.items = deduped
 		prepared[i] = p
-		for _, item := range deduped {
-			feedOfItem[item.ID] = i
+	}
+
+	// Reconcile provisional owners with persisted rows. A provisional owner is a
+	// canonical ID claimed for a new item the database has not stored yet; when a
+	// later observation resolves that same article to a persisted row, the two
+	// claims must be unified rather than reported as a conflict between two rows
+	// (only the provisional claim does not exist). Two distinct persisted rows
+	// linked to one article remain a genuine conflict.
+	persistedID := make(map[string]bool)
+	for _, o := range observations {
+		if o.res.Exists {
+			persistedID[o.res.CanonicalID] = true
 		}
-		candidates = append(candidates, p.scoreItems...)
+	}
+	parent := make(map[string]string)
+	var find func(string) string
+	find = func(x string) string {
+		root, ok := parent[x]
+		if !ok {
+			parent[x] = x
+			return x
+		}
+		if root != x {
+			root = find(root)
+			parent[x] = root
+		}
+		return root
+	}
+	union := func(a, b string) {
+		ra, rb := find(a), find(b)
+		if ra == rb {
+			return
+		}
+		// A persisted row wins as the root so the group keeps its real ID;
+		// otherwise the smaller string wins so results are order-independent.
+		switch {
+		case persistedID[ra] && !persistedID[rb]:
+			parent[rb] = ra
+		case persistedID[rb] && !persistedID[ra]:
+			parent[ra] = rb
+		default:
+			if rb < ra {
+				ra, rb = rb, ra
+			}
+			parent[rb] = ra
+		}
+	}
+	keyOwners := make(map[string][]string)
+	var keyOrder []string
+	addKey := func(key, canonical string) {
+		if key == "" {
+			return
+		}
+		if _, ok := keyOwners[key]; !ok {
+			keyOrder = append(keyOrder, key)
+		}
+		keyOwners[key] = append(keyOwners[key], canonical)
+	}
+	for _, o := range observations {
+		addKey("id:"+o.item.ID, o.res.CanonicalID)
+		if strings.TrimSpace(o.item.GUID) != "" {
+			addKey("guid:"+o.item.GUID, o.res.CanonicalID)
+		}
+		if strings.TrimSpace(o.item.Link) != "" {
+			addKey("link:"+o.item.Link, o.res.CanonicalID)
+		}
+	}
+	for _, key := range keyOrder {
+		owners := keyOwners[key]
+		var persisted []string
+		seenPersisted := make(map[string]bool, len(owners))
+		for _, c := range owners {
+			if persistedID[c] {
+				root := find(c)
+				if !seenPersisted[root] {
+					seenPersisted[root] = true
+					persisted = append(persisted, root)
+				}
+			}
+		}
+		if len(persisted) > 1 {
+			return Outcome{}, fmt.Errorf(
+				"%w: identity key %s maps to persisted rows %v",
+				store.ErrItemIdentityConflict, key, persisted,
+			)
+		}
+		target := owners[0]
+		if len(persisted) == 1 {
+			target = persisted[0]
+		}
+		for _, c := range owners {
+			union(target, c)
+		}
+	}
+
+	type identityGroup struct {
+		canonical string
+		persisted bool
+		scored    bool
+		members   []int // observation indices, in feed order
+	}
+	groupByRoot := make(map[string]*identityGroup)
+	var groupOrder []string
+	for idx, o := range observations {
+		root := find(o.res.CanonicalID)
+		g := groupByRoot[root]
+		if g == nil {
+			g = &identityGroup{canonical: root, persisted: persistedID[root]}
+			groupByRoot[root] = g
+			groupOrder = append(groupOrder, root)
+		}
+		if o.res.Exists && o.res.Scored {
+			g.scored = true
+		}
+		g.members = append(g.members, idx)
+	}
+
+	keptScored := make([]int, len(active))
+	for _, root := range groupOrder {
+		g := groupByRoot[root]
+		rep := observations[g.members[0]]
+		// Link and GUID come from the most authoritative observation: the one
+		// that carries a GUID (so a GUID-based move or backfill wins), else the
+		// first with a link. The synthesized record item is placed in the feed of
+		// the first observation so cross-feed duplicates persist exactly once.
+		link := ""
+		guid := ""
+		feedID := ""
+		for _, mi := range g.members {
+			m := observations[mi].item
+			if guid == "" && strings.TrimSpace(m.GUID) != "" {
+				guid = m.GUID
+			}
+			if link == "" && strings.TrimSpace(m.GUID) != "" && strings.TrimSpace(m.Link) != "" {
+				link = m.Link
+			}
+			if feedID == "" && strings.TrimSpace(m.FeedID) != "" {
+				feedID = m.FeedID
+			}
+		}
+		if link == "" {
+			for _, mi := range g.members {
+				if m := observations[mi].item; strings.TrimSpace(m.Link) != "" {
+					link = m.Link
+					break
+				}
+			}
+		}
+
+		fi := rep.feed
+		keep := rep.item
+		keep.ID = g.canonical
+		prepared[fi].items = append(prepared[fi].items, keep)
+		feedOfItem[g.canonical] = fi
+		if !g.scored {
+			prepared[fi].scoreItems = append(prepared[fi].scoreItems, keep)
+		} else {
+			keptScored[fi]++
+		}
+
+		needRecord := !g.persisted || !g.scored
+		for _, mi := range g.members {
+			if observations[mi].res.RequiresMetadataUpdate {
+				needRecord = true
+				break
+			}
+		}
+		if needRecord {
+			record := rep.item
+			record.ID = g.canonical
+			record.GUID = guid
+			record.FeedID = feedID
+			record.Link = link
+			prepared[fi].recordItems = append(prepared[fi].recordItems, record)
+		}
+	}
+
+	obsPerFeed := make([]int, len(active))
+	for _, o := range observations {
+		obsPerFeed[o.feed]++
+	}
+	for i := range prepared {
+		// Items that grouped into a row first claimed by another feed were
+		// skipped as duplicates; kept items already scored are skipped too.
+		prepared[i].skipped = (obsPerFeed[i] - len(prepared[i].items)) + keptScored[i]
+		prepared[i].alreadyScored = keptScored[i]
+		candidates = append(candidates, prepared[i].scoreItems...)
 	}
 
 	// Run-wide scoring progress: batches are counted across every feed, so a
