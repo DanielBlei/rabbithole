@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en" data-visibility="both">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Issue #40 categorisation mockups: compare three frontend approaches for keywords and assumptions.">
+  <title>Issue #40 — Categorisation mockups</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar__in">
+      <a class="wordmark" href="index.html">The Rabbit <span>Hole</span></a>
+      <span class="topbar__rule" aria-hidden="true"></span>
+      <nav class="topbar__nav" aria-label="Issue 40 mockups">
+        <a class="topbar__link" href="index.html" aria-current="page">Compare</a>
+        <a class="topbar__link" href="variant-a.html">A</a>
+        <a class="topbar__link" href="variant-b.html">B</a>
+        <a class="topbar__link" href="variant-c.html">C</a>
+      </nav>
+      <span class="topbar__badge"><b>Issue #40</b> mockup</span>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-h">
+      <div>
+        <p class="hero__status">Decision pending</p>
+        <p class="eyebrow">Issue #40 · frontend categorisation</p>
+        <h1 id="hero-h">Keywords and assumptions,<br>three ways to show them</h1>
+        <p class="lede">The classification backend is already on <code>main</code>. What remains is a presentation decision: how much of the keyword/assumption set belongs on the row, and how the guess is kept visibly distinct from the fact. These three prototypes test that decision with the same content and the same legal visibility states.</p>
+      </div>
+      <div class="hero__actions">
+        <a class="btn" href="variant-b.html">Open recommended B</a>
+        <a class="btn btn--ghost" href="decision-matrix.md">Decision matrix</a>
+      </div>
+    </section>
+
+    <div class="stats" role="group" aria-label="Mockup facts">
+      <div class="stat"><b>3</b><span>variants</span></div>
+      <div class="stat"><b>3</b><span>legal states</span></div>
+      <div class="stat"><b>0</b><span>production changes</span></div>
+      <div class="stat"><b>1</b><span>product decision</span></div>
+    </div>
+
+    <section class="section panel" aria-labelledby="settings-h">
+      <div class="panel__bar"><span class="prompt">~/settings</span><span class="path">classification</span><span class="cmd">display</span></div>
+      <div class="panel__body">
+        <fieldset class="fieldset">
+          <legend id="settings-h">Content classification <span class="hint">— applies to all three specimens below</span></legend>
+          <div class="seg">
+            <label class="seg__o"><input type="radio" name="visibility" value="hidden" data-visibility><span>Hidden</span></label>
+            <label class="seg__o"><input type="radio" name="visibility" value="keywords" data-visibility><span>Keywords only</span></label>
+            <label class="seg__o"><input type="radio" name="visibility" value="both" data-visibility checked><span>Keywords + assumptions</span></label>
+          </div>
+          <p class="mapping">
+            <code>show_keywords: <b data-show-keywords>true</b></code>
+            <code>show_assumptions: <b data-show-assumptions>true</b></code>
+          </p>
+          <p class="help">The control never offers assumptions alone. <code>show_assumptions: true</code> while <code>show_keywords: false</code> is rejected by config validation today, and must be rejected by the API and the UI as well. Where the browser allows storage for local files, the choice is kept for this tab; otherwise each page starts in the preview state.</p>
+          <p class="help"><button type="button" class="reset" data-reset-visibility>Reset to preview state (keywords + assumptions)</button></p>
+        </fieldset>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="compare-h">
+      <div class="section__head">
+        <h2 id="compare-h">Side by side</h2>
+        <p data-visibility-caption>Showing keywords and inferred assumptions.</p>
+      </div>
+
+      <div class="compare-grid">
+        <article class="compare-card" aria-labelledby="card-a">
+          <div class="compare-card__head">
+            <span class="letter" aria-hidden="true">A</span>
+            <div>
+              <h3 id="card-a">Row chips</h3>
+              <p>Every tag on the row. Dive repeats it.</p>
+            </div>
+          </div>
+          <div class="compare-card__body">
+            <div class="mini-row">
+              <p class="mini-title">Paged attention cuts vLLM memory pressure</p>
+              <p class="mini-meta"><span>8/10</span><span>ai-infra weekly</span></p>
+              <div class="classification" data-tags>
+                <ul class="tag-list" aria-label="Keywords">
+                  <li><span class="tag" data-kind="keyword" data-slug="vllm">vllm</span></li>
+                  <li><span class="tag" data-kind="keyword" data-slug="paged-attention">paged-attention</span></li>
+                  <li><span class="tag" data-kind="keyword" data-slug="kubernetes">kubernetes</span></li>
+                </ul>
+                <ul class="tag-list" aria-label="Assumptions" data-assumption-group>
+                  <li><span class="tag tag--assumption" data-kind="assumption" data-slug="inference"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>inference</span></li>
+                  <li><span class="tag tag--assumption" data-kind="assumption" data-slug="gpu"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>gpu</span></li>
+                </ul>
+              </div>
+            </div>
+            <ul class="criteria" aria-label="Variant A trade-offs">
+              <li>Simplest template change</li>
+              <li>Every tag visible without opening a row</li>
+              <li>Rows grow with the tag cap</li>
+            </ul>
+          </div>
+          <div class="compare-card__foot">
+            <span>Smallest patch</span>
+            <a href="variant-a.html">Open variant A →</a>
+          </div>
+        </article>
+
+        <article class="compare-card compare-card--pick" aria-labelledby="card-b">
+          <div class="compare-card__head">
+            <span class="letter" aria-hidden="true">B</span>
+            <div>
+              <h3 id="card-b">Progressive disclosure</h3>
+              <p>Three keywords + counts. Dive is complete.</p>
+            </div>
+            <span class="pick-flag">Recommended</span>
+          </div>
+          <div class="compare-card__body">
+            <div class="mini-row">
+              <p class="mini-title">Paged attention cuts vLLM memory pressure</p>
+              <p class="mini-meta"><span>8/10</span><span>ai-infra weekly</span></p>
+              <div class="classification" data-tags>
+                <ul class="tag-list tag-list--row" aria-label="Row classification summary">
+                  <li><span class="tag" data-kind="keyword" data-slug="vllm">vllm</span></li>
+                  <li><span class="tag" data-kind="keyword" data-slug="paged-attention">paged-attention</span></li>
+                  <li><span class="tag" data-kind="keyword" data-slug="kubernetes">kubernetes</span></li>
+                  <li data-assumption-count><span class="tag tag--count tag--count-dash"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred assumptions: </span>2 inferred</span></li>
+                </ul>
+              </div>
+            </div>
+            <ul class="criteria" aria-label="Variant B trade-offs">
+              <li>Stable row height at the tag cap</li>
+              <li>Assumptions only in the detail</li>
+              <li>Two presentation paths must agree</li>
+            </ul>
+          </div>
+          <div class="compare-card__foot">
+            <span>Best scan / mobile balance</span>
+            <a href="variant-b.html">Open variant B →</a>
+          </div>
+        </article>
+
+        <article class="compare-card" aria-labelledby="card-c">
+          <div class="compare-card__head">
+            <span class="letter" aria-hidden="true">C</span>
+            <div>
+              <h3 id="card-c">Classification ledger</h3>
+              <p>Explicit Keywords / Assumptions labels.</p>
+            </div>
+          </div>
+          <div class="compare-card__body">
+            <div class="mini-row">
+              <p class="mini-title">Paged attention cuts vLLM memory pressure</p>
+              <p class="mini-meta"><span>8/10</span><span>ai-infra weekly</span></p>
+              <div class="classification" data-tags>
+                <dl class="mini-ledger">
+                  <div class="mini-ledger__row">
+                    <dt>Keywords</dt>
+                    <dd>
+                      <ul class="tag-list">
+                        <li><span class="tag" data-kind="keyword" data-slug="vllm">vllm</span></li>
+                        <li><span class="tag" data-kind="keyword" data-slug="paged-attention">paged-attention</span></li>
+                        <li><span class="tag" data-kind="keyword" data-slug="kubernetes">kubernetes</span></li>
+                      </ul>
+                    </dd>
+                  </div>
+                  <div class="mini-ledger__row" data-assumption-group>
+                    <dt>Assumptions</dt>
+                    <dd>
+                      <ul class="tag-list">
+                        <li><span class="tag tag--assumption" data-kind="assumption" data-slug="inference"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>inference</span></li>
+                        <li><span class="tag tag--assumption" data-kind="assumption" data-slug="gpu"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>gpu</span></li>
+                      </ul>
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+            <ul class="criteria" aria-label="Variant C trade-offs">
+              <li>Strongest fact/guess semantics</li>
+              <li>Colour is not the only signal</li>
+              <li>Tallest rows, most template work</li>
+            </ul>
+          </div>
+          <div class="compare-card__foot">
+            <span>Clearest semantics</span>
+            <a href="variant-c.html">Open variant C →</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="diff-h">
+      <div class="section__head">
+        <h2 id="diff-h">What actually differs</h2>
+        <p>Scores are 1–5; 5 is most favourable.</p>
+      </div>
+      <div class="matrix-wrap">
+        <table class="matrix">
+          <caption class="sr-only">Comparison of the three categorisation mockups. Higher scores are better; implementation effort is scored so that 5 is the simplest.</caption>
+          <thead>
+            <tr><th scope="col">Criterion</th><th scope="col">A · chips</th><th scope="col">B · progressive</th><th scope="col">C · ledger</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="crit">User experience</td><td class="num">4</td><td class="num">5</td><td class="num">4</td></tr>
+            <tr><td class="crit">Implementation complexity (5 = least)</td><td class="num">5</td><td class="num">4</td><td class="num">3</td></tr>
+            <tr><td class="crit">Maintainability</td><td class="num">4</td><td class="num">4</td><td class="num">3</td></tr>
+            <tr><td class="crit">Accessibility</td><td class="num">4</td><td class="num">4</td><td class="num">5</td></tr>
+            <tr><td class="crit">Mobile usability</td><td class="num">3</td><td class="num">5</td><td class="num">3</td></tr>
+            <tr><td class="crit">Architectural compatibility</td><td class="num">5</td><td class="num">5</td><td class="num">4</td></tr>
+            <tr><td class="crit">Extensibility</td><td class="num">3</td><td class="num">4</td><td class="num">5</td></tr>
+            <tr><td class="crit">Regression risk (5 = least)</td><td class="num">5</td><td class="num">4</td><td class="num">3</td></tr>
+            <tr><td class="crit"><strong>Total</strong></td><td class="num total">33</td><td class="num total">35</td><td class="num total">30</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="help">Full rationale, implementation sketch and open questions: <a href="decision-matrix.md" style="color:var(--accent)">decision-matrix.md</a>.</p>
+    </section>
+
+    <section class="section" aria-labelledby="scope-h">
+      <div class="section__head"><h2 id="scope-h">Scope guard</h2><p>Issue #40 is frontend rendering only.</p></div>
+      <div class="scope">
+        <div class="note-card note-card--good">
+          <h3>In scope for this decision</h3>
+          <ul>
+            <li>Render keywords and assumptions on rows and detail.</li>
+            <li>Keep assumptions visually and semantically distinct.</li>
+            <li>Add the two display settings with the hard rule.</li>
+            <li>Enforce visibility server-side, in API and UI.</li>
+          </ul>
+        </div>
+        <div class="note-card note-card--caution">
+          <h3>Out of scope (do not drift)</h3>
+          <ul>
+            <li>Category view of feeds.</li>
+            <li>Tag-based filtering and search UI.</li>
+            <li>Taxonomy or implication inference.</li>
+            <li>User-defined tags; clicking a tag.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="rec-h">
+      <div class="recommend">
+        <h2 id="rec-h">Recommendation: Variant B</h2>
+        <p><strong>B is the recommended starting point, not an approved decision.</strong> It keeps the row one line at the backend cap, puts the complete labelled set in the existing <strong>dive</strong> panel, and makes assumptions visible only when the reader has enabled them. It fits the current server-rendered row with one truncation helper.</p>
+        <p><strong>Choose A</strong> if the priority is the smallest possible patch and reviewers accept variable row height. <strong>Choose C</strong> if explicit fact/guess labelling on every row is worth the vertical cost. All three share the same settings control and server-side gate, so the decision is contained to presentation.</p>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="review-h">
+      <div class="section__head"><h2 id="review-h">Review checklist</h2><p>Visual acceptance is manual; this page only supports it.</p></div>
+      <div class="notes-grid">
+        <div class="note-card">
+          <h3>1 · Exercise the states</h3>
+          <p>Use the control above. Confirm assumptions disappear in <em>Keywords only</em> and everything disappears in <em>Hidden</em>. The mapping line must always show <code>show_keywords</code> true before <code>show_assumptions</code> can be true.</p>
+        </div>
+        <div class="note-card">
+          <h3>2 · Resize and tab</h3>
+          <p>Check each variant at a phone width. Tab through the settings, tabs, row actions and bookmark. Assumption chips are not interactive; their <code>~</code> marker is decorative and the accessible name says “Inferred”.</p>
+        </div>
+        <div class="note-card">
+          <h3>3 · Read the failure states</h3>
+          <p>Rows 4 and 5 are pending and failed classifications. Neither blocks the item list. The failure detail is in <strong>dive</strong>; the row only says the classification is unavailable.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Issue #40 · presentation mockups · no production behavior</span>
+    <span><a href="README.md">README</a> · <a href="decision-matrix.md">Decision matrix</a> · <a href="variant-a.html">A</a> · <a href="variant-b.html">B</a> · <a href="variant-c.html">C</a></span>
+  </footer>
+
+  <div id="mock-status" class="sr-only" role="status" aria-live="polite"></div>
+  <script src="interactions.js" defer></script>
+</body>
+</html>

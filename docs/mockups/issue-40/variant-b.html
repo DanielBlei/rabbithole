@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en" data-visibility="both">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Issue #40 categorisation mockup, variant B: compact three-keyword row rail with full classification in the dive panel.">
+  <title>Variant B — Progressive disclosure · Issue #40 mockup</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar__in">
+      <a class="wordmark" href="index.html">The Rabbit <span>Hole</span></a>
+      <span class="topbar__rule" aria-hidden="true"></span>
+      <nav class="topbar__nav" aria-label="Issue 40 mockups">
+        <a class="topbar__link" href="index.html">Compare</a>
+        <a class="topbar__link" href="variant-a.html">A</a>
+        <a class="topbar__link" href="variant-b.html" aria-current="page">B</a>
+        <a class="topbar__link" href="variant-c.html">C</a>
+      </nav>
+      <span class="topbar__badge"><b>Issue #40</b> mockup</span>
+    </div>
+  </header>
+
+  <main id="main" class="wrap v-b">
+    <p class="eyebrow">Issue #40 · Variant B</p>
+    <h1>Progressive disclosure</h1>
+    <p class="lede">The row carries the three strongest keywords and a count of what is held back. The existing <strong>dive</strong> panel is the complete record: all keywords, then all assumptions, separately labelled. Assumptions never appear in the row itself.</p>
+
+    <div class="notice notice--accent">
+      <strong>Preview state:</strong> both kinds are on so the counts can be inspected. The stored default is keywords only (<code>show_assumptions: false</code>). The row still works with the full eight-keyword cap because the overflow becomes a count.
+    </div>
+
+    <section class="panel" aria-labelledby="settings-h">
+      <div class="panel__bar"><span class="prompt">~/settings</span><span class="path">classification</span><span class="cmd">display</span></div>
+      <div class="panel__body">
+        <fieldset class="fieldset">
+          <legend id="settings-h">Content classification <span class="hint">— one control, three legal states</span></legend>
+          <div class="seg">
+            <label class="seg__o"><input type="radio" name="visibility" value="hidden" data-visibility><span>Hidden</span></label>
+            <label class="seg__o"><input type="radio" name="visibility" value="keywords" data-visibility><span>Keywords only</span></label>
+            <label class="seg__o"><input type="radio" name="visibility" value="both" data-visibility checked><span>Keywords + assumptions</span></label>
+          </div>
+          <p class="mapping">
+            <code>show_keywords: <b data-show-keywords>true</b></code>
+            <code>show_assumptions: <b data-show-assumptions>true</b></code>
+          </p>
+          <p class="help">Assumptions alone is not offered. <code>show_assumptions: true</code> while <code>show_keywords: false</code> is rejected by config validation today, and must be rejected by the API and the UI as well, so this control cannot produce it.</p>
+          <p class="help"><button type="button" class="reset" data-reset-visibility>Reset to preview state (keywords + assumptions)</button></p>
+        </fieldset>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="feed-h">
+      <div class="section__head">
+        <h2 id="feed-h">Feed rows</h2>
+        <p data-visibility-caption>Showing keywords and inferred assumptions.</p>
+      </div>
+
+      <div class="panel feed">
+        <div class="pane__bar">
+          <span class="prompt">~/feed</span><span class="cmd">list --unread</span>
+        </div>
+        <div class="pane__filters" aria-hidden="true">
+          <span class="filterchip filterchip--on">unread</span>
+          <span class="filterchip">7d</span>
+          <span class="filterchip">score 0–10</span>
+          <span class="filterchip">all sources</span>
+          <span class="pane__note">static specimen</span>
+        </div>
+
+        <div class="pane__body">
+          <article class="row" data-item="vllm">
+            <div class="row__top">
+              <span class="time">09:12</span>
+              <h3 class="row__title"><a href="#" data-mock-link>Paged attention cuts vLLM memory pressure</a></h3>
+            </div>
+            <div class="row__actions">
+              <button type="button" class="act" data-mock-toggle="seen" aria-pressed="false" aria-label="Mark as seen" title="Mark as seen"><span class="act__icon" aria-hidden="true">✓</span><span class="act__label">seen</span></button>
+              <button type="button" class="act act--hide" data-mock-toggle="hide" aria-pressed="false" aria-label="Hide this item" title="Hide this item"><span class="act__icon" aria-hidden="true">⊘</span><span class="act__label">hide</span></button>
+            </div>
+            <div class="gauge">
+              <span class="gauge-bar" aria-hidden="true"><span class="high" style="width:80%"></span></span>
+              <span class="gauge__meta"><span class="gauge__score">8/10</span> · ai-infra weekly</span>
+            </div>
+
+            <div class="classification" data-tags>
+              <ul class="tag-list tag-list--row" aria-label="Row classification summary">
+                <li><span class="tag" data-kind="keyword" data-slug="vllm">vllm</span></li>
+                <li><span class="tag" data-kind="keyword" data-slug="paged-attention">paged-attention</span></li>
+                <li><span class="tag" data-kind="keyword" data-slug="kubernetes">kubernetes</span></li>
+                <li data-assumption-count><span class="tag tag--count tag--count-dash"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred assumptions: </span>2 inferred</span></li>
+              </ul>
+            </div>
+
+            <div class="toggles">
+              <input type="radio" name="tg-vllm" id="tg-why-vllm" class="tg-radio tg-radio-why" value="why">
+              <input type="radio" name="tg-vllm" id="tg-note-vllm" class="tg-radio tg-radio-note" value="note">
+              <input type="radio" name="tg-vllm" id="tg-dive-vllm" class="tg-radio tg-radio-dive" value="dive" checked>
+              <div class="tg-tabs">
+                <label class="tg-tab tg-tab-why" for="tg-why-vllm">why</label>
+                <label class="tg-tab tg-tab-note" for="tg-note-vllm">note</label>
+                <label class="tg-tab tg-tab-dive" for="tg-dive-vllm">dive</label>
+              </div>
+              <div class="tg-panel tg-panel-why">
+                <p class="why-text">The article names <strong>vLLM</strong>, <strong>paged attention</strong> and <strong>Kubernetes</strong>. Serving and GPU work are strongly implied by the benchmark, so they are assumptions.</p>
+                <p class="why-foot">LLM score 8/10 · qwen3.5:4b · profile: default</p>
+              </div>
+              <div class="tg-panel tg-panel-note">
+                <p class="note-empty">No note yet.</p>
+              </div>
+              <div class="tg-panel tg-panel-dive">
+                <div class="dive-class" data-tags>
+                  <section class="dive-group">
+                    <h4>Keywords <span>facts stated in the content</span></h4>
+                    <ul class="tag-list">
+                      <li><span class="tag" data-kind="keyword" data-slug="vllm">vllm</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="paged-attention">paged-attention</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="kubernetes">kubernetes</span></li>
+                    </ul>
+                  </section>
+                  <section class="dive-group" data-assumption-group>
+                    <h4>Assumptions <span>inferred, never shown alone</span></h4>
+                    <ul class="tag-list">
+                      <li><span class="tag tag--assumption" data-kind="assumption" data-slug="inference"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>inference</span></li>
+                      <li><span class="tag tag--assumption" data-kind="assumption" data-slug="gpu"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>gpu</span></li>
+                    </ul>
+                  </section>
+                  <p class="dive-prov">classifier v1 · qwen3.5:4b · 3 keywords · 2 assumptions</p>
+                </div>
+                <p class="dive-off" data-visibility-off hidden>Content classification is hidden in Settings.</p>
+              </div>
+            </div>
+
+            <button type="button" class="bookmark" data-mock-toggle="bookmark" aria-pressed="false" aria-label="Bookmark to read later" title="Bookmark to read later"></button>
+          </article>
+
+          <article class="row" data-item="postgres">
+            <div class="row__top">
+              <span class="time">08:44</span>
+              <h3 class="row__title"><a href="#" data-mock-link>Postgres query planner chooses the wrong index</a></h3>
+            </div>
+            <div class="row__actions">
+              <button type="button" class="act" data-mock-toggle="seen" aria-pressed="false" aria-label="Mark as seen" title="Mark as seen"><span class="act__icon" aria-hidden="true">✓</span><span class="act__label">seen</span></button>
+              <button type="button" class="act act--hide" data-mock-toggle="hide" aria-pressed="false" aria-label="Hide this item" title="Hide this item"><span class="act__icon" aria-hidden="true">⊘</span><span class="act__label">hide</span></button>
+            </div>
+            <div class="gauge">
+              <span class="gauge-bar" aria-hidden="true"><span class="mid" style="width:60%"></span></span>
+              <span class="gauge__meta"><span class="gauge__score">6/10</span> · database digest</span>
+            </div>
+            <div class="classification" data-tags>
+              <ul class="tag-list tag-list--row" aria-label="Row classification summary">
+                <li><span class="tag" data-kind="keyword" data-slug="postgres">postgres</span></li>
+                <li><span class="tag" data-kind="keyword" data-slug="query-planner">query-planner</span></li>
+                <li><span class="tag" data-kind="keyword" data-slug="indexes">indexes</span></li>
+                <li data-fact-count><span class="tag tag--count"><span class="sr-only">More keywords: </span>+1 fact</span></li>
+                <li data-assumption-count><span class="tag tag--count tag--count-dash"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred assumptions: </span>2 inferred</span></li>
+              </ul>
+            </div>
+            <div class="toggles">
+              <input type="radio" name="tg-postgres" id="tg-why-postgres" class="tg-radio tg-radio-why" value="why" checked>
+              <input type="radio" name="tg-postgres" id="tg-note-postgres" class="tg-radio tg-radio-note" value="note">
+              <input type="radio" name="tg-postgres" id="tg-dive-postgres" class="tg-radio tg-radio-dive" value="dive">
+              <div class="tg-tabs">
+                <label class="tg-tab tg-tab-why" for="tg-why-postgres">why</label>
+                <label class="tg-tab tg-tab-note" for="tg-note-postgres">note</label>
+                <label class="tg-tab tg-tab-dive" for="tg-dive-postgres">dive</label>
+              </div>
+              <div class="tg-panel tg-panel-why">
+                <p class="why-text">Names <strong>Postgres</strong>, the <strong>query planner</strong>, <strong>indexes</strong> and <strong>statistics</strong> directly. Performance and query tuning are the implied subject of the incident write-up.</p>
+                <p class="why-foot">LLM score 6/10 · qwen3.5:4b · profile: default</p>
+              </div>
+              <div class="tg-panel tg-panel-note">
+                <p class="note-empty">No note yet.</p>
+              </div>
+              <div class="tg-panel tg-panel-dive">
+                <div class="dive-class" data-tags>
+                  <section class="dive-group">
+                    <h4>Keywords <span>facts stated in the content</span></h4>
+                    <ul class="tag-list">
+                      <li><span class="tag" data-kind="keyword" data-slug="postgres">postgres</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="query-planner">query-planner</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="indexes">indexes</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="statistics">statistics</span></li>
+                    </ul>
+                  </section>
+                  <section class="dive-group" data-assumption-group>
+                    <h4>Assumptions <span>inferred, never shown alone</span></h4>
+                    <ul class="tag-list">
+                      <li><span class="tag tag--assumption" data-kind="assumption" data-slug="performance"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>performance</span></li>
+                      <li><span class="tag tag--assumption" data-kind="assumption" data-slug="query-tuning"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>query-tuning</span></li>
+                    </ul>
+                  </section>
+                  <p class="dive-prov">classifier v1 · qwen3.5:4b · 4 keywords · 2 assumptions</p>
+                </div>
+                <p class="dive-off" data-visibility-off hidden>Content classification is hidden in Settings.</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark" data-mock-toggle="bookmark" aria-pressed="false" aria-label="Bookmark to read later" title="Bookmark to read later"></button>
+          </article>
+
+          <article class="row" data-item="scheduler">
+            <div class="row__top">
+              <span class="time">07:30</span>
+              <h3 class="row__title"><a href="#" data-mock-link>A tiny scheduler for background jobs</a></h3>
+            </div>
+            <div class="row__actions">
+              <button type="button" class="act" data-mock-toggle="seen" aria-pressed="false" aria-label="Mark as seen" title="Mark as seen"><span class="act__icon" aria-hidden="true">✓</span><span class="act__label">seen</span></button>
+              <button type="button" class="act act--hide" data-mock-toggle="hide" aria-pressed="false" aria-label="Hide this item" title="Hide this item"><span class="act__icon" aria-hidden="true">⊘</span><span class="act__label">hide</span></button>
+            </div>
+            <div class="gauge">
+              <span class="gauge-bar" aria-hidden="true"><span class="mid" style="width:50%"></span></span>
+              <span class="gauge__meta"><span class="gauge__score">5/10</span> · systems notes</span>
+            </div>
+            <div class="classification" data-tags>
+              <ul class="tag-list tag-list--row" aria-label="Row classification summary">
+                <li><span class="tag" data-kind="keyword" data-slug="go">go</span></li>
+                <li><span class="tag" data-kind="keyword" data-slug="scheduler">scheduler</span></li>
+                <li><span class="tag" data-kind="keyword" data-slug="backoff">backoff</span></li>
+                <li data-fact-count><span class="tag tag--count"><span class="sr-only">More keywords: </span>+1 fact</span></li>
+                <li data-assumption-count><span class="tag tag--count tag--count-dash"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred assumptions: </span>2 inferred</span></li>
+              </ul>
+            </div>
+            <div class="toggles">
+              <input type="radio" name="tg-scheduler" id="tg-why-scheduler" class="tg-radio tg-radio-why" value="why" checked>
+              <input type="radio" name="tg-scheduler" id="tg-note-scheduler" class="tg-radio tg-radio-note" value="note">
+              <input type="radio" name="tg-scheduler" id="tg-dive-scheduler" class="tg-radio tg-radio-dive" value="dive">
+              <div class="tg-tabs">
+                <label class="tg-tab tg-tab-why" for="tg-why-scheduler">why</label>
+                <label class="tg-tab tg-tab-note" for="tg-note-scheduler">note</label>
+                <label class="tg-tab tg-tab-dive" for="tg-dive-scheduler">dive</label>
+              </div>
+              <div class="tg-panel tg-panel-why">
+                <p class="why-text"><strong>Go</strong>, the <strong>scheduler</strong>, <strong>backoff</strong> and a <strong>worker pool</strong> are stated. Concurrency and a job queue are inferred from the design discussion.</p>
+                <p class="why-foot">LLM score 5/10 · qwen3.5:4b · profile: default</p>
+              </div>
+              <div class="tg-panel tg-panel-note">
+                <p class="note-empty">No note yet.</p>
+              </div>
+              <div class="tg-panel tg-panel-dive">
+                <div class="dive-class" data-tags>
+                  <section class="dive-group">
+                    <h4>Keywords <span>facts stated in the content</span></h4>
+                    <ul class="tag-list">
+                      <li><span class="tag" data-kind="keyword" data-slug="go">go</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="scheduler">scheduler</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="backoff">backoff</span></li>
+                      <li><span class="tag" data-kind="keyword" data-slug="worker-pool">worker-pool</span></li>
+                    </ul>
+                  </section>
+                  <section class="dive-group" data-assumption-group>
+                    <h4>Assumptions <span>inferred, never shown alone</span></h4>
+                    <ul class="tag-list">
+                      <li><span class="tag tag--assumption" data-kind="assumption" data-slug="concurrency"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>concurrency</span></li>
+                      <li><span class="tag tag--assumption" data-kind="assumption" data-slug="job-queue"><span class="tag__mark" aria-hidden="true">~</span><span class="sr-only">Inferred: </span>job-queue</span></li>
+                    </ul>
+                  </section>
+                  <p class="dive-prov">classifier v1 · qwen3.5:4b · 4 keywords · 2 assumptions</p>
+                </div>
+                <p class="dive-off" data-visibility-off hidden>Content classification is hidden in Settings.</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark" data-mock-toggle="bookmark" aria-pressed="false" aria-label="Bookmark to read later" title="Bookmark to read later"></button>
+          </article>
+
+          <article class="row" data-item="survey">
+            <div class="row__top">
+              <span class="time">07:05</span>
+              <h3 class="row__title"><a href="#" data-mock-link>New survey covers distributed systems failure modes</a></h3>
+            </div>
+            <div class="row__actions">
+              <button type="button" class="act" data-mock-toggle="seen" aria-pressed="false" aria-label="Mark as seen" title="Mark as seen"><span class="act__icon" aria-hidden="true">✓</span><span class="act__label">seen</span></button>
+              <button type="button" class="act act--hide" data-mock-toggle="hide" aria-pressed="false" aria-label="Hide this item" title="Hide this item"><span class="act__icon" aria-hidden="true">⊘</span><span class="act__label">hide</span></button>
+            </div>
+            <div class="gauge">
+              <span class="gauge-bar" aria-hidden="true"><span class="low" style="width:40%"></span></span>
+              <span class="gauge__meta"><span class="gauge__score">4/10</span> · research feed</span>
+            </div>
+            <div class="classification" data-tags>
+              <p class="state state--pending"><span class="state__dot" aria-hidden="true"></span>classifying…<span class="sr-only"> The classifier worker has not produced a verdict yet.</span></p>
+            </div>
+            <div class="toggles">
+              <input type="radio" name="tg-survey" id="tg-why-survey" class="tg-radio tg-radio-why" value="why">
+              <input type="radio" name="tg-survey" id="tg-note-survey" class="tg-radio tg-radio-note" value="note">
+              <input type="radio" name="tg-survey" id="tg-dive-survey" class="tg-radio tg-radio-dive" value="dive" checked>
+              <div class="tg-tabs">
+                <label class="tg-tab tg-tab-why" for="tg-why-survey">why</label>
+                <label class="tg-tab tg-tab-note" for="tg-note-survey">note</label>
+                <label class="tg-tab tg-tab-dive" for="tg-dive-survey">dive</label>
+              </div>
+              <div class="tg-panel tg-panel-why">
+                <p class="why-text">The summary is broad and the score is low; a survey has no single claim to rate highly.</p>
+                <p class="why-foot">LLM score 4/10 · qwen3.5:4b · profile: default</p>
+              </div>
+              <div class="tg-panel tg-panel-note">
+                <p class="note-empty">No note yet.</p>
+              </div>
+              <div class="tg-panel tg-panel-dive">
+                <div class="dive-class" data-tags>
+                  <p class="state state--pending"><span class="state__dot" aria-hidden="true"></span>Waiting for the classifier worker.</p>
+                  <p class="dive-prov">Scoring and ingest are unaffected; this row stays readable meanwhile.</p>
+                </div>
+                <p class="dive-off" data-visibility-off hidden>Content classification is hidden in Settings.</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark" data-mock-toggle="bookmark" aria-pressed="false" aria-label="Bookmark to read later" title="Bookmark to read later"></button>
+          </article>
+
+          <article class="row" data-item="parser">
+            <div class="row__top">
+              <span class="time">06:50</span>
+              <h3 class="row__title"><a href="#" data-mock-link>Feed parser drops guid-less entries</a></h3>
+            </div>
+            <div class="row__actions">
+              <button type="button" class="act" data-mock-toggle="seen" aria-pressed="false" aria-label="Mark as seen" title="Mark as seen"><span class="act__icon" aria-hidden="true">✓</span><span class="act__label">seen</span></button>
+              <button type="button" class="act act--hide" data-mock-toggle="hide" aria-pressed="false" aria-label="Hide this item" title="Hide this item"><span class="act__icon" aria-hidden="true">⊘</span><span class="act__label">hide</span></button>
+            </div>
+            <div class="gauge">
+              <span class="gauge-bar" aria-hidden="true"><span class="low" style="width:30%"></span></span>
+              <span class="gauge__meta"><span class="gauge__score">3/10</span> · maintainer log</span>
+            </div>
+            <div class="classification" data-tags>
+              <p class="state state--failed"><span class="state__dot" aria-hidden="true"></span>classification unavailable</p>
+            </div>
+            <div class="toggles">
+              <input type="radio" name="tg-parser" id="tg-why-parser" class="tg-radio tg-radio-why" value="why">
+              <input type="radio" name="tg-parser" id="tg-note-parser" class="tg-radio tg-radio-note" value="note">
+              <input type="radio" name="tg-parser" id="tg-dive-parser" class="tg-radio tg-radio-dive" value="dive" checked>
+              <div class="tg-tabs">
+                <label class="tg-tab tg-tab-why" for="tg-why-parser">why</label>
+                <label class="tg-tab tg-tab-note" for="tg-note-parser">note</label>
+                <label class="tg-tab tg-tab-dive" for="tg-dive-parser">dive</label>
+              </div>
+              <div class="tg-panel tg-panel-why">
+                <p class="why-text">A narrow maintainer note: useful, but unlikely to change a reading queue.</p>
+                <p class="why-foot">LLM score 3/10 · qwen3.5:4b · profile: default</p>
+              </div>
+              <div class="tg-panel tg-panel-note">
+                <p class="note-empty">No note yet.</p>
+              </div>
+              <div class="tg-panel tg-panel-dive">
+                <div class="dive-class" data-tags>
+                  <p class="dive-error"><strong>Classification failed.</strong> The last model reply was not valid JSON. The worker retried with backoff and will try again. Ingestion, scoring and the item list are unaffected.</p>
+                  <p class="dive-prov">attempts 2 · next retry in 4m · classifier v1</p>
+                </div>
+                <p class="dive-off" data-visibility-off hidden>Content classification is hidden in Settings.</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark" data-mock-toggle="bookmark" aria-pressed="false" aria-label="Bookmark to read later" title="Bookmark to read later"></button>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="notes-h">
+      <div class="section__head"><h2 id="notes-h">What this variant changes</h2></div>
+      <div class="notes-grid">
+        <div class="note-card note-card--good">
+          <h3>Production touchpoints</h3>
+          <ul>
+            <li>Same <code>rowData</code> and server-side gate as A.</li>
+            <li>One template helper truncates the row set to three keywords and computes the counts.</li>
+            <li>The dive panel renders the complete, labelled set.</li>
+            <li>No new route or client-side state is needed.</li>
+          </ul>
+        </div>
+        <div class="note-card">
+          <h3>Trade-offs</h3>
+          <p>Best scan speed and mobile density. The row stays bounded even at the eight-keyword cap. The cost is a second presentation path: the truncation helper and the dive template must agree, or the row's count can drift from the detail.</p>
+        </div>
+        <div class="note-card note-card--caution">
+          <h3>Decision needed</h3>
+          <p>Confirm the row cap (three keywords is the mockup's choice), the count wording (<code>+2 inferred</code>), and whether assumptions should ever appear in the row. If not, this is the smallest row that still exposes that assumptions exist.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Issue #40 · presentation mockup · no production behavior</span>
+    <span><a href="index.html">Compare all variants</a> · <a href="decision-matrix.md">Decision matrix</a></span>
+  </footer>
+
+  <div id="mock-status" class="sr-only" role="status" aria-live="polite"></div>
+  <script src="interactions.js" defer></script>
+</body>
+</html>
