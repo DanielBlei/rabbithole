@@ -440,7 +440,11 @@ func run(
 	// another's already committed work.
 	for i, f := range active {
 		p := prepared[i]
-		if len(p.items) == 0 {
+		if len(p.items) == 0 && len(p.recordItems) == 0 {
+			// A feed can be duplicate-only (its items all resolved to a row an
+			// earlier feed already claimed) yet still carry metadata the owner
+			// lacks, e.g. a GUID backfill. Skip only when there is nothing at
+			// all to persist.
 			continue
 		}
 		feedScores := scoresForFeed(scores, p.scoreItems, feedOfItem, i)
