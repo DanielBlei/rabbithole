@@ -85,7 +85,7 @@ assumptions, so a densely tagged item can add two full lines to the card.
 
 ### B — Progressive disclosure
 
-The row shows at most three keywords, a `+N fact` overflow count, and a
+The row shows at most three keywords, a `+N keyword` overflow count, and a
 `+N inferred` count when assumptions are enabled. The **dive** panel is the
 complete record. The row height stays bounded at the tag cap, and assumptions never
 occupy row space. The cost is a second presentation path that must agree with the

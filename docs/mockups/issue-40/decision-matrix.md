@@ -120,8 +120,8 @@ Reasons grounded in the repository:
 ## Open questions — these block the decision
 
 1. **Variant:** A, B or C?
-2. **Row cap (B only):** three keywords? Four? Is the count `+N fact`,
-   `+N keyword`, or no count at all when the overflow is small?
+2. **Row cap (B only):** three keywords? Four? The proposal uses `+N keywords`;
+   confirm the wording and whether a small overflow should show a count at all.
 3. **Assumptions on the row:** should they ever appear there (A and C), or only
    in the detail (B)? This is the core placement decision.
 4. **Control shape:** one tri-state control (the mockups) or two switches with
