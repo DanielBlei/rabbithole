@@ -98,8 +98,9 @@ Reasons grounded in the repository:
 3. **Gate before the template.** Read the saved `show_keywords` /
    `show_assumptions` from the same config snapshot the page already uses. If
    assumptions are off, omit the slice entirely (not "render hidden") so the HTML
-   and the JSON API cannot leak it. The config rule is already enforced at
-   `internal/config/run.go:520`.
+   and the JSON API cannot leak it. The config rule is already enforced by
+   `Config.validate` in `internal/config/run.go` (the
+   `classification.show_assumptions` check).
 4. **Render one partial.** `partials/classification.html` (or a `define` in
    `row.html`) renders the chosen variant. The dive panel includes the same
    partial. B's helper supplies the truncated row slice and counts.
@@ -120,8 +121,10 @@ Reasons grounded in the repository:
 ## Open questions — these block the decision
 
 1. **Variant:** A, B or C?
-2. **Row cap (B only):** three keywords? Four? The proposal uses `+N keywords`;
-   confirm the wording and whether a small overflow should show a count at all.
+2. **Row cap (B only):** three keywords? Four? The proposal writes the
+   overflow as `+N keywords`; the mockups render `+N` with singular/plural
+   agreement (`+1 keyword`, `+2 keywords`). Confirm the final wording and
+   whether a small overflow should show a count at all.
 3. **Assumptions on the row:** should they ever appear there (A and C), or only
    in the detail (B)? This is the core placement decision.
 4. **Control shape:** one tri-state control (the mockups) or two switches with

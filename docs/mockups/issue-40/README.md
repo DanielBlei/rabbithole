@@ -62,9 +62,9 @@ variant in the same tab; otherwise use the control again (or Reset).
 
 ## The three variants
 
-All variants use the same five specimens: three classified items (including one
-with four keywords, to exercise the row cap), one pending classification and one
-failed classification. All three:
+All variants use the same five specimens: three classified items (postgres
+and scheduler carry four keywords each, exercising the row cap), one pending
+classification and one failed classification. All three:
 
 - render keywords with a solid teal chip and assumptions with a dashed, dimmer
   chip prefixed by `~`;
@@ -85,8 +85,9 @@ assumptions, so a densely tagged item can add two full lines to the card.
 
 ### B — Progressive disclosure
 
-The row shows at most three keywords, a `+N keyword` overflow count, and a
-`+N inferred` count when assumptions are enabled. The **dive** panel is the
+The row shows at most three keywords, a keyword overflow count
+(`+1 keyword`, `+2 keywords`), and a `+N inferred` count when assumptions are
+enabled. The **dive** panel is the
 complete record. The row height stays bounded at the tag cap, and assumptions never
 occupy row space. The cost is a second presentation path that must agree with the
 detail, which one template helper can own.
@@ -141,7 +142,9 @@ These were checked against `main` at `9b050e7` while writing the mockups.
   `MaxAssumptions = 5`. A row cap is a display choice, not a backend change.
 - **Display settings exist in config, not in the UI.** `ShowKeywords` and
   `ShowAssumptions` are at `internal/config/classification.go:44-45`. The hard
-  rule is enforced at `internal/config/run.go:520`. `internal/web/settings_fields.go`
+  rule is enforced by `Config.validate` in `internal/config/run.go` (the
+  `classification.show_assumptions` check, which rejects assumptions on without
+  keywords). `internal/web/settings_fields.go`
   currently has **zero** `classification` field specs, and no web handler reads
   the two booleans; the settings section and the server-side gate are still to be
   added.
@@ -149,8 +152,8 @@ These were checked against `main` at `9b050e7` while writing the mockups.
   Oceanic colour palette at `internal/web/static/style.css:3429` (`.tag--c0` …
   `.tag--c7`) and the row card at `:1167`. The mockups reuse those tokens rather
   than inventing a palette.
-- **Docs.** `docs/configuration.md:268` documents `classification.show_keywords`
-  and `show_assumptions` and the hard rule.
+- **Docs.** The `classification` section of `docs/configuration.md` documents
+  `classification.show_keywords` and `show_assumptions` and the hard rule.
 - **Decision record location.** The issue asks for the decision in
   `frontend-changelog.md`, but no such file exists on `main` (checked with
   `git log --all` and a filename search). Do not create it with an unapproved
@@ -193,32 +196,23 @@ Text-only, as requested:
 session. Manual browser acceptance is required, which is why the review checklist
 on `index.html` names the resize, keyboard and state transitions to exercise.
 
-## Proposed issue comment
+## Published proposal
 
-Prepared for [#40](https://github.com/DanielBlei/rabbithole/issues/40). **Not
-posted**; it needs the maintainer's approval and the product choice.
+The proposal was posted on
+[#40](https://github.com/DanielBlei/rabbithole/issues/40#issuecomment-7513196927)
+on 2026-12-08. It proposes **Variant B** —
+up to three keyword chips per row, a single `+N keywords` overflow indicator
+for the remainder, no assumption chips on the row (a dashed `+N inferred`
+count instead), the complete labelled set in the existing dive panel, and a
+single tri-state control mapping to `show_keywords` / `show_assumptions`. It
+also lists the pending, failed, empty, missing-queue-row and zero-keyword
+states for confirmation.
 
-> Three frontend mockups for the remaining #40 decision are ready for review in
-> `docs/mockups/issue-40/` (start at `index.html`). They use the same five
-> specimens and the same three legal display states.
->
-> 1. **A — Row chips:** every keyword and assumption on the row; dive repeats
->    the set. Smallest patch, variable row height.
-> 2. **B — Progressive disclosure (recommended):** three keywords plus `+N`
->    counts on the row; the complete labelled set in the existing dive panel.
->    Stable row height and the best mobile scan.
-> 3. **C — Classification ledger:** explicit `Keywords` / `Assumptions` rows
->    in the card. Clearest semantics, tallest rows.
->
-> All three keep tags non-interactive, carry `data-slug` for later, never offer
-> assumptions without keywords, and treat pending/failed classification as
-> non-blocking. Category views, tag filtering/search, taxonomy and user tags
-> remain out of scope.
->
-> Please confirm the variant, the row cap (B uses three keywords), and whether
-> assumptions should ever appear in the row. I will record the decision in
-> `frontend-changelog.md` and implement the selected rendering and settings.
-> Maintainer decision requested.
+The maintainer has **not** confirmed the variant or any of the open
+questions; nothing recorded on #40 accepts this proposal, no decision has
+been recorded, and `frontend-changelog.md` has not been created. The
+proposal text itself remains the source of truth for what was asked; this
+directory stays design documentation only.
 
 ## Next step
 
