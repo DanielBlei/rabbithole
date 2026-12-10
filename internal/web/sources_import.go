@@ -247,9 +247,6 @@ func (s *Web) planDoc(ctx context.Context, p *importPlan, doc config.FeedsDoc) (
 		row.Feed.URL = redact.URL(row.Feed.URL)
 		row.Reason = redact.String(row.Reason)
 		pickKey := config.FeedID(row.Key)
-		if picks == nil {
-			picks = make(map[string]string)
-		}
 		picks[pickKey] = row.Key
 		pick := row.Status == store.PlanNew || (row.Status == store.PlanRemoved && !p.AddOnly)
 		p.Rows = append(p.Rows, planRowView{

@@ -388,8 +388,10 @@ func runSourcesExport(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	clean := redactfeeds.FeedsDoc(doc)
-	if _, err := fmt.Fprintln(cmd.ErrOrStderr(),
-		"warning: feed credentials are omitted from the export and may need to be re-entered after import"); err != nil {
+	if _, err := fmt.Fprintln(
+		cmd.ErrOrStderr(),
+		"warning: feed credentials are omitted from the export and may need to be re-entered after import",
+	); err != nil {
 		return err
 	}
 	seen := make(map[string]int)
@@ -398,9 +400,11 @@ func runSourcesExport(cmd *cobra.Command, _ []string) error {
 	}
 	for redactedURL, count := range seen {
 		if count > 1 {
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
+			if _, err := fmt.Fprintf(
+				cmd.ErrOrStderr(),
 				"warning: multiple sources resolve to %s after credential redaction; review them before re-entering credentials\n",
-				redactedURL); err != nil {
+				redactedURL,
+			); err != nil {
 				return err
 			}
 		}

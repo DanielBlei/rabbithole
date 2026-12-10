@@ -140,7 +140,10 @@ func TestNewClientContinuesAuthenticatedFeedRetrieval(t *testing.T) {
 	client := NewClient("test")
 	results := FetchAll(context.Background(), client, []Source{
 		{Name: "Query", URL: srv.URL + "/token?token=synthetic-query"},
-		{Name: "Basic", URL: strings.Replace(srv.URL+"/basic", "http://", "http://synthetic-user:synthetic-password@", 1)},
+		{
+			Name: "Basic",
+			URL:  strings.Replace(srv.URL+"/basic", "http://", "http://synthetic-user:synthetic-password@", 1),
+		},
 	})
 	for _, result := range results {
 		if result.Err != nil {
