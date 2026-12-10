@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +98,31 @@ func TestManagerRunLinksFeedFetches(t *testing.T) {
 	}
 	if !byName["Good"].OK() || byName["Bad"].OK() {
 		t.Errorf("results = %+v", byName)
+	}
+}
+
+func TestManagerPersistsRedactedFetchWarning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Close()
+	m, db := newRealRunManager(t, config.Feed{
+		Name: "Leaky", URL: srv.URL + "/feed?token=synthetic-secret",
+	})
+
+	runAndWait(t, m)
+	last, err := db.LastIngestRun(context.Background())
+	if err != nil || last == nil {
+		t.Fatalf("LastIngestRun: %v, %v", last, err)
+	}
+	run, lines, err := db.GetIngestRunWithLog(context.Background(), last.ID)
+	if err != nil || run == nil {
+		t.Fatalf("GetIngestRunWithLog: %v, %v", run, err)
+	}
+	logText := strings.Join(lines, "\n")
+	if strings.Contains(logText, "synthetic-secret") {
+		t.Fatalf("persisted run log leaked the query credential: %s", logText)
+	}
+	if !strings.Contains(logText, "token=REDACTED") {
+		t.Fatalf("persisted run log lacks the redacted URL: %s", logText)
 	}
 }
 

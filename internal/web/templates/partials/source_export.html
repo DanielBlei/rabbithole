@@ -21,7 +21,9 @@
       <pre class="yml"><code id="srcExportYaml">{{.YAML}}</code></pre>
     {{end}}
 
-    <div class="modal__foot">{{if .Selected}}Save this as sources.yaml to import these sources somewhere else. Default tags and settings are left out.{{else}}save this as a file to reproduce the set on a fresh install, then import it from the Sources page{{end}}</div>
+    {{range .Warnings}}<div class="modal__error">{{.}}</div>{{end}}
+
+    <div class="modal__foot">Feed credentials are omitted from this file and may need to be re-entered after import. {{if .Selected}}Save this as sources.yaml to import these sources somewhere else. Default tags and settings are left out.{{else}}Save this as a file to import the set elsewhere from the Sources page.{{end}}</div>
   </div>
 </div>
 {{end}}

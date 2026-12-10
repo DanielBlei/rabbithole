@@ -71,6 +71,7 @@
         {{else}}
         <input class="stp-in stp-in--mono" id="ed-url-{{$id}}" type="text" name="url" value="{{.URL}}"
                inputmode="url" autocomplete="off" spellcheck="false" placeholder="example.com/feed.xml" data-src-url="">
+        <label class="stp-check"><input type="checkbox" name="remove_credentials"><span class="stp-check__box" aria-hidden="true"></span> Remove stored credentials from this address</label>
         {{end}}
         <p class="sdet__warn" role="status" data-src-insecure=""{{if not .Insecure}} hidden{{end}}>This address is not encrypted (http). Use https:// if the site supports it.</p>
         {{if .Adding}}<div class="mg-dup" id="ed-dup-new" role="status" aria-live="polite"></div>{{end}}

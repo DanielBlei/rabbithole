@@ -5,15 +5,20 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/DanielBlei/rabbithole/internal/config"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -41,7 +46,7 @@ type importDialog struct {
 type importPlan struct {
 	Title    string
 	Name     string
-	YAML     string
+	PlanID   string
 	Rows     []planRowView
 	Counts   []planCount
 	Err      string // the file could not be planned
@@ -65,8 +70,62 @@ type planCount struct {
 type planRowView struct {
 	store.PlanRow
 	Label      string
+	PickKey    string
 	Selectable bool
 	Checked    bool
+}
+
+type importPlanState struct {
+	Name   string
+	Text   string
+	Picks  map[string]string
+	Expiry time.Time
+}
+
+type importPlanStore struct {
+	mu    sync.Mutex
+	plans map[string]importPlanState
+}
+
+const maxImportPlans = 256
+
+func newImportPlanStore() *importPlanStore {
+	return &importPlanStore{plans: make(map[string]importPlanState)}
+}
+
+func (s *importPlanStore) save(name, text string, picks map[string]string) (string, error) {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(raw)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for key, state := range s.plans {
+		if now.After(state.Expiry) {
+			delete(s.plans, key)
+		}
+	}
+	if len(s.plans) >= maxImportPlans {
+		for key := range s.plans {
+			delete(s.plans, key)
+			break
+		}
+	}
+	s.plans[id] = importPlanState{Name: name, Text: text, Picks: picks,
+		Expiry: now.Add(15 * time.Minute)}
+	return id, nil
+}
+
+func (s *importPlanStore) load(id string) (importPlanState, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, ok := s.plans[id]
+	if !ok || time.Now().After(state.Expiry) {
+		return importPlanState{}, false
+	}
+	return state, true
 }
 
 type planTag struct {
@@ -139,13 +198,13 @@ func countSources(n int) string {
 }
 
 // newImportPlan is a plan drawn in the import dialog.
-func newImportPlan(name, text string) *importPlan {
+func newImportPlan(name string) *importPlan {
 	title := "Preview"
 	if name != "" {
 		title = "Import " + name
 	}
 	return &importPlan{
-		Title: title, Name: name, YAML: text,
+		Title: title, Name: name,
 		ApplyTo: "/sources/import/apply", ApplyTarget: "#srcBody",
 		CancelGet: "/sources/import", CancelTarget: "#modalTop",
 	}
@@ -155,7 +214,7 @@ func newImportPlan(name, text string) *importPlan {
 // cannot be used comes back as a plan holding Err; only a store failure is an
 // error.
 func (s *Web) planFile(ctx context.Context, name, text string) (*importPlan, error) {
-	p := newImportPlan(name, text)
+	p := newImportPlan(name)
 	doc, err := config.ParseFeeds([]byte(text))
 	if err != nil {
 		p.Err = err.Error()
@@ -182,11 +241,19 @@ func (s *Web) planDoc(ctx context.Context, p *importPlan, doc config.FeedsDoc) (
 		return nil, err
 	}
 	n := make(map[store.PlanStatus]int)
+	picks := make(map[string]string)
 	for _, row := range rows {
 		n[row.Status]++
+		row.Feed.URL = redact.URL(row.Feed.URL)
+		row.Reason = redact.String(row.Reason)
+		pickKey := config.FeedID(row.Key)
+		if picks == nil {
+			picks = make(map[string]string)
+		}
+		picks[pickKey] = row.Key
 		pick := row.Status == store.PlanNew || (row.Status == store.PlanRemoved && !p.AddOnly)
 		p.Rows = append(p.Rows, planRowView{
-			PlanRow: row, Label: planLabels[row.Status],
+			PlanRow: row, Label: planLabels[row.Status], PickKey: pickKey,
 			Selectable: pick, Checked: row.Status == store.PlanNew,
 		})
 	}
@@ -194,6 +261,19 @@ func (s *Web) planDoc(ctx context.Context, p *importPlan, doc config.FeedsDoc) (
 		p.Counts = append(p.Counts, planCount{Status: string(st), Label: planLabels[st], N: n[st]})
 	}
 	return p, nil
+}
+
+func (s *Web) saveImportPlan(p *importPlan, text string) error {
+	picks := make(map[string]string)
+	for _, row := range p.Rows {
+		picks[row.PickKey] = row.Key
+	}
+	id, err := s.imports.save(p.Name, text, picks)
+	if err != nil {
+		return err
+	}
+	p.PlanID = id
+	return nil
 }
 
 // readImport reads the file to import: the multipart "file" part, or the "yaml"
@@ -252,8 +332,8 @@ func (s *Web) handleSourceImportDialog(w http.ResponseWriter, _ *http.Request) {
 // renderImportError shows why the file could not be used, in the dialog's own
 // error state. The status stays 200 so the swap lands.
 func (s *Web) renderImportError(w http.ResponseWriter, name, msg string) {
-	p := newImportPlan(name, "")
-	p.Err = msg
+	p := newImportPlan(name)
+	p.Err = redact.String(msg)
 	s.renderFragment(w, "sourceImport", importDialog{Plan: p})
 }
 
@@ -270,6 +350,12 @@ func (s *Web) handleSourceImportPreview(w http.ResponseWriter, r *http.Request) 
 		httpFeedError(w, err)
 		return
 	}
+	if p.Err == "" {
+		if err := s.saveImportPlan(p, text); err != nil {
+			httpFeedError(w, err)
+			return
+		}
+	}
 	s.renderFragment(w, "sourceImport", importDialog{Plan: p})
 }
 
@@ -277,10 +363,28 @@ func (s *Web) handleSourceImportPreview(w http.ResponseWriter, r *http.Request) 
 // carried back in the form and planned again, so a row that changed since the
 // preview is skipped, not applied blind.
 func (s *Web) handleSourceImportApply(w http.ResponseWriter, r *http.Request) {
-	text, name, msg := readImport(w, r)
 	retarget := func() {
 		w.Header().Set("HX-Retarget", "#modalTop")
 		w.Header().Set("HX-Reswap", "innerHTML")
+	}
+	text, name, msg := readImport(w, r)
+	picks := map[string]bool{}
+	planID := r.PostFormValue("plan")
+	if planID != "" && r.PostFormValue("yaml") == "" {
+		state, ok := s.imports.load(planID)
+		if !ok {
+			retarget()
+			s.renderImportError(w, name, "This import preview has expired. Choose the file again.")
+			return
+		}
+		text, name, msg = state.Text, state.Name, ""
+		for _, picked := range r.PostForm["pick"] {
+			if rawKey, ok := state.Picks[picked]; ok {
+				picks[rawKey] = true
+			} else {
+				picks[picked] = true
+			}
+		}
 	}
 	if msg != "" {
 		retarget()
@@ -293,15 +397,20 @@ func (s *Web) handleSourceImportApply(w http.ResponseWriter, r *http.Request) {
 		s.renderImportError(w, name, err.Error())
 		return
 	}
-	pick := make(map[string]bool)
-	for _, key := range r.PostForm["pick"] {
-		pick[key] = true
+	if len(picks) == 0 {
+		for _, key := range r.PostForm["pick"] {
+			picks[key] = true
+		}
 	}
-	result, err := s.db.ApplyImport(r.Context(), *doc, pick)
+	result, err := s.db.ApplyImport(r.Context(), *doc, picks)
 	if applyErr := importApplyErr(result, err); applyErr != "" {
 		p, perr := s.planFile(r.Context(), name, text)
 		if perr != nil {
 			httpFeedError(w, perr)
+			return
+		}
+		if err := s.saveImportPlan(p, text); err != nil {
+			httpFeedError(w, err)
 			return
 		}
 		p.ApplyErr = applyErr

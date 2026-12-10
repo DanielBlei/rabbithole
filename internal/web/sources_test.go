@@ -642,6 +642,63 @@ func TestSourcesURLEditKeepsHistory(t *testing.T) {
 	}
 }
 
+func TestSourcesEditorRedactsAndManagesCredentials(t *testing.T) {
+	const rawURL = "https://synthetic-user:synthetic-password@example.test/feed?token=synthetic-secret"
+	const displayedURL = "https://example.test/feed?token=REDACTED"
+	const replacementURL = "https://replacement-user:replacement-password@example.test/feed"
+	const replacementRedactedURL = "https://example.test/feed"
+	w, db := sourcesTestWeb(t, config.FeedsDoc{
+		Feeds: []config.Feed{{Name: "Private", URL: rawURL}},
+	})
+	id := feedID(t, db, "Private")
+
+	detail := get(t, w, "/sources/feed/"+id)
+	if strings.Contains(detail, "synthetic-password") ||
+		strings.Contains(detail, "synthetic-user@") ||
+		strings.Contains(detail, "synthetic-secret") {
+		t.Fatalf("editor leaked stored credentials: %s", detail)
+	}
+	if !strings.Contains(detail, `value="`+displayedURL+`"`) {
+		t.Fatalf("editor lacks the redacted URL: %s", detail)
+	}
+
+	postForm(t, w, "/sources/feed/"+id, url.Values{
+		"name": {"Retained"}, "url": {displayedURL},
+	})
+	if got := mustFeeds(t, db)[0].URL; got != rawURL {
+		t.Fatalf("unrelated edit changed URL from %q to %q", rawURL, got)
+	}
+
+	invalid := postForm(t, w, "/sources/feed/"+id, url.Values{
+		"name": {"Retained"}, "url": {replacementURL}, "since": {"nope"},
+	})
+	if strings.Contains(invalid, "replacement-password") ||
+		strings.Contains(invalid, "replacement-user@") {
+		t.Fatalf("validation response leaked submitted credentials: %s", invalid)
+	}
+	if !strings.Contains(invalid, replacementRedactedURL) {
+		t.Fatalf("validation response lacks the redacted URL: %s", invalid)
+	}
+	if got := mustFeeds(t, db)[0].URL; got != rawURL {
+		t.Fatalf("invalid edit changed URL from %q to %q", rawURL, got)
+	}
+
+	postForm(t, w, "/sources/feed/"+id, url.Values{
+		"name": {"Retained"}, "url": {replacementURL},
+	})
+	if got := mustFeeds(t, db)[0].URL; got != replacementURL {
+		t.Fatalf("replacement was not stored: %q", got)
+	}
+
+	postForm(t, w, "/sources/feed/"+id, url.Values{
+		"name": {"Retained"}, "url": {replacementRedactedURL},
+		"remove_credentials": {"on"},
+	})
+	if got := mustFeeds(t, db)[0].URL; got != replacementRedactedURL {
+		t.Fatalf("credential removal was not stored: %q", got)
+	}
+}
+
 func TestSourcesDefaultsEditMovesInheritedFeeds(t *testing.T) {
 	w, db := sourcesTestWeb(t, config.FeedsDoc{
 		Feeds: []config.Feed{{Name: "Alpha", URL: "https://alpha.test/feed"}},
@@ -880,6 +937,26 @@ func TestSourcesExportRedactsURLCredentials(t *testing.T) {
 	}
 	if !strings.Contains(out, "https://example.com/rss") {
 		t.Errorf("export lacks the redacted URL; body=%s", out)
+	}
+}
+
+func TestSourcesExportWarnsAboutRedactedCollisions(t *testing.T) {
+	w, _ := sourcesTestWeb(t, config.FeedsDoc{
+		Feeds: []config.Feed{
+			{Name: "One", URL: "https://one:synthetic-one@example.test/feed"},
+			{Name: "Two", URL: "https://two:synthetic-two@example.test/feed"},
+		},
+	})
+
+	out := get(t, w, "/sources/export")
+	for _, secret := range []string{"synthetic-one", "synthetic-two", "one:synthetic-one@two:synthetic-two@"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("export leaked %q: %s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "Multiple sources resolve to https://example.test/feed after credential redaction.") ||
+		!strings.Contains(out, "credentials are omitted") {
+		t.Fatalf("export lacks collision and credential wording: %s", out)
 	}
 }
 

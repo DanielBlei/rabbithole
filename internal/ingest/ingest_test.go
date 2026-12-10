@@ -4,6 +4,7 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"github.com/DanielBlei/rabbithole/internal/config"
 	"github.com/DanielBlei/rabbithole/internal/feeds"
@@ -596,6 +599,43 @@ func TestRunRecordsFeedFetchHistory(t *testing.T) {
 				t.Errorf("Bad fail streak = %d, want 1", badH.FailStreak)
 			}
 		})
+	}
+}
+
+func TestRunPersistsRedactedFetchDiagnostics(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Close()
+	feed := config.Feed{Name: "Leaky", URL: srv.URL + "/feed?token=synthetic-secret"}
+	cfg := testConfig(t, feed)
+	db := openStore(t, cfg)
+	var logs bytes.Buffer
+	ctx := zerolog.New(&logs).Level(zerolog.WarnLevel).WithContext(t.Context())
+
+	if _, err := Run(ctx, cfg.Config, testProfile("test"), db, time.Now(),
+		Options{Record: true, Client: loopbackClient}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if strings.Contains(logs.String(), "synthetic-secret") {
+		t.Fatalf("run log leaked the query credential: %s", logs.String())
+	}
+
+	health, err := db.FeedHealthByID(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("FeedHealthByID: %v", err)
+	}
+	got, ok := health[config.FeedID(feed.URL)]
+	if !ok || got.OK() {
+		t.Fatalf("stored health = %+v, want a failed fetch", got)
+	}
+	wantURL := srv.URL + "/feed?token=REDACTED"
+	if got.URL != wantURL {
+		t.Errorf("stored URL = %q, want %q", got.URL, wantURL)
+	}
+	if strings.Contains(got.Error, "synthetic-secret") {
+		t.Errorf("stored error leaked the query credential: %q", got.Error)
+	}
+	if !strings.Contains(got.Error, "token=REDACTED") {
+		t.Errorf("stored error lacks the redacted URL: %q", got.Error)
 	}
 }
 

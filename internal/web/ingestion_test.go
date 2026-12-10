@@ -270,6 +270,43 @@ func TestIngestionRunDetail(t *testing.T) {
 	mustNotContain(t, "collapsed", col, "in-d", "Feeds in this run", "fetch finished", `?collapse=1`)
 }
 
+func TestToIngestionDetailRedactsStoredErrors(t *testing.T) {
+	run := store.IngestRun{ID: 1, TriggeredBy: store.IngestTriggerManual}
+	results := []store.RunFeedResult{{
+		FeedID: "f1",
+		Name:   "Example",
+		Status: store.FeedStatusError,
+		Error:  `Get "https://legacy-user:legacy-password@example.test/feed?token=legacy-secret": 500`,
+	}}
+
+	detail := toIngestionDetail(run, results)
+	if len(detail.Feeds) != 1 {
+		t.Fatalf("feeds = %d, want 1", len(detail.Feeds))
+	}
+	want := `Get "https://example.test/feed?token=REDACTED": 500`
+	if got := detail.Feeds[0].Raw; got != want {
+		t.Errorf("Raw = %q, want %q", got, want)
+	}
+	if strings.Contains(detail.Feeds[0].Why, "legacy-") {
+		t.Errorf("Why leaks credentials: %q", detail.Feeds[0].Why)
+	}
+}
+
+func TestToIngestRunViewRedactsStoredRunErrors(t *testing.T) {
+	run := store.IngestRun{
+		ID:          7,
+		Status:      store.IngestStatusError,
+		TriggeredBy: store.IngestTriggerManual,
+		Error:       `ingest failed: Get "https://legacy-user:legacy-password@example.test/feed?token=legacy-secret"`,
+	}
+
+	view := toIngestRunView(run, time.Now())
+	want := `ingest failed: Get "https://example.test/feed?token=REDACTED"`
+	if view.Error != want {
+		t.Errorf("Error = %q, want %q", view.Error, want)
+	}
+}
+
 func TestIngestionRunDetailEmpty(t *testing.T) {
 	w := ingestionWeb(t)
 	id := seedIngestionRun(t, w, store.IngestTriggerManual, store.IngestStatusOK, store.IngestCounts{}, "")

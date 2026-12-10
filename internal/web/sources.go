@@ -22,6 +22,7 @@ import (
 	"github.com/DanielBlei/rabbithole/internal/ingest"
 	"github.com/DanielBlei/rabbithole/internal/library"
 	"github.com/DanielBlei/rabbithole/internal/redact"
+	"github.com/DanielBlei/rabbithole/internal/redactfeeds"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -163,6 +164,10 @@ type feedDetail struct {
 	// explain a tag the feed doesn't list itself.
 	InheritedTags []string
 
+	// RemoveCredentials is the explicit editor action that turns the displayed,
+	// redacted address into the stored address.
+	RemoveCredentials bool
+
 	// AdvOpen opens the Advanced block of the add form, so a rejected since or
 	// max items is in view.
 	AdvOpen bool
@@ -214,6 +219,7 @@ type defaultsData struct {
 type exportData struct {
 	YAML      string
 	FeedCount int
+	Warnings  []string
 	// Selected is set for an export of chosen sources rather than the whole set.
 	Selected bool
 	// Msg is a plain explanation shown in place of the file; Err is a failure.
@@ -375,6 +381,10 @@ func (s *Web) handleSourceSave(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeUnit(w, r, id, unitOpts{override: editFormWithError(r, id, err)})
 		return
+	}
+	if r.FormValue("remove_credentials") != "on" &&
+		(feed.URL == previous.URL || feed.URL == redact.URL(previous.URL)) {
+		feed.URL = previous.URL
 	}
 	renamed := previous.Name != feed.Name
 	var release func()
@@ -632,7 +642,18 @@ func (s *Web) handleSourceExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	raw, err := config.MarshalFeeds(redact.FeedsDoc(doc))
+	clean := redactfeeds.FeedsDoc(doc)
+	seen := make(map[string]int)
+	for _, feed := range clean.Feeds {
+		seen[feed.URL]++
+	}
+	for redactedURL, count := range seen {
+		if count > 1 {
+			data.Warnings = append(data.Warnings,
+				"Multiple sources resolve to "+redactedURL+" after credential redaction. Importing this file can treat them as duplicates; review them before re-entering credentials.")
+		}
+	}
+	raw, err := config.MarshalFeeds(clean)
 	if err != nil {
 		data.Err = err.Error()
 		s.renderFragment(w, "sourceExport", data)
@@ -991,7 +1012,7 @@ func (s *Web) detailFor(ctx context.Context, id string, defaults config.FeedDefa
 	detail := &feedDetail{
 		ID:            own.ID,
 		Name:          own.Name,
-		URL:           own.URL,
+		URL:           redact.URL(own.URL),
 		Type:          string(resolvedType(own.Type)),
 		EnabledChoice: enabledChoice(own.Enabled),
 		Tags:          own.Tags,
@@ -1233,7 +1254,7 @@ func addFormWithError(r *http.Request, err error) *feedDetail {
 	return &feedDetail{
 		Adding:        true,
 		Name:          r.FormValue("name"),
-		URL:           r.FormValue("url"),
+		URL:           redact.URL(r.FormValue("url")),
 		Type:          string(resolvedType(config.FeedType(r.FormValue("type")))),
 		EnabledChoice: r.FormValue("enabled"),
 		Since:         r.FormValue("since"),

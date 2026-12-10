@@ -19,6 +19,7 @@ import (
 	"github.com/DanielBlei/rabbithole/internal/config"
 	"github.com/DanielBlei/rabbithole/internal/httplog"
 	"github.com/DanielBlei/rabbithole/internal/ingest"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -671,7 +672,7 @@ func toIngestRunView(r store.IngestRun, now time.Time) ingestRunView {
 		When:    agoPhrase(r.StartedAt, now),
 		Trigger: r.TriggeredBy,
 		Counts:  r.Counts,
-		Error:   r.Error,
+		Error:   redact.String(r.Error),
 		Rescore: r.TriggeredBy == store.IngestTriggerProfileRescore,
 		Demo:    r.TriggeredBy == store.IngestTriggerDemo,
 	}
@@ -729,6 +730,7 @@ func fmtRunDur(d time.Duration) string {
 func parseIngestLogLine(raw string) ingestLogLine {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		raw = redact.String(raw)
 		return ingestLogLine{Level: "???", Class: "inf", Msg: raw}
 	}
 
@@ -742,7 +744,7 @@ func parseIngestLogLine(raw string) ingestLogLine {
 		}
 	}
 	if msg, ok := m["message"].(string); ok {
-		ll.Msg = msg
+		ll.Msg = redact.String(msg)
 	}
 	delete(m, "level")
 	delete(m, "time")
@@ -754,7 +756,7 @@ func parseIngestLogLine(raw string) ingestLogLine {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		ll.Kvs = append(ll.Kvs, ingestKV{K: k, V: fmt.Sprint(m[k])})
+		ll.Kvs = append(ll.Kvs, ingestKV{K: k, V: redact.String(fmt.Sprint(m[k]))})
 	}
 	return ll
 }

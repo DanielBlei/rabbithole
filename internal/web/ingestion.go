@@ -17,6 +17,7 @@ import (
 
 	"github.com/DanielBlei/rabbithole/internal/httplog"
 	"github.com/DanielBlei/rabbithole/internal/ingest"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -493,7 +494,8 @@ func toIngestionDetail(r store.IngestRun, results []store.RunFeedResult) *ingest
 		if f.OK() {
 			feed.Result = "Ok"
 		} else {
-			feed.Result, feed.Raw, feed.Why = "Failed", f.Error, explainFeedError(f.Error)
+			raw := redact.String(f.Error)
+			feed.Result, feed.Raw, feed.Why = "Failed", raw, explainFeedError(raw)
 		}
 		d.Feeds = append(d.Feeds, feed)
 	}

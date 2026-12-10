@@ -123,6 +123,7 @@ type Web struct {
 	undo     undoLog    // recent Manage changes their Undo toast can reverse
 
 	sessions *sessionStore // logged-in browsers, in memory: a restart logs everyone out
+	imports  *importPlanStore
 	limiter  *loginLimiter
 	hashing  chan struct{}  // password-hash slots, hashSlots wide
 	trusted  []netip.Prefix // proxies whose forwarding headers are believed
@@ -154,7 +155,7 @@ func New(db *store.Store, src config.Source, ing *ingest.Manager) *Web {
 		profiles:    profilemgr.New(db),
 		library:     library.NewLoader(library.Options{}),
 		libraryWait: libraryWaitDefault,
-		sessions:    newSessionStore(), limiter: newLoginLimiter(),
+		sessions:    newSessionStore(), imports: newImportPlanStore(), limiter: newLoginLimiter(),
 		hashing: make(chan struct{}, hashSlots), trusted: DefaultTrustedProxies,
 	}
 	w.briefingSvc = w.newBriefingService()
