@@ -379,3 +379,19 @@ func TestWelcomeIgnoresDemoItem(t *testing.T) {
 		t.Errorf("welcome marked dismissed: %v, err %v", done, err)
 	}
 }
+
+func TestParseIngestLogLineRedactsStoredCredentials(t *testing.T) {
+	raw := `{"level":"info","message":"fetch failed: Get \"https://legacy-user:legacy-password@example.test/feed?token=legacy-secret\"","url":"https://legacy-user:legacy-password@example.test/feed?token=legacy-secret"}`
+
+	line := parseIngestLogLine(raw)
+	want := `fetch failed: Get "https://example.test/feed?token=REDACTED"`
+	if line.Msg != want {
+		t.Errorf("Msg = %q, want %q", line.Msg, want)
+	}
+	if len(line.Kvs) != 1 || line.Kvs[0].K != "url" {
+		t.Fatalf("Kvs = %+v, want one url field", line.Kvs)
+	}
+	if got := line.Kvs[0].V; got != "https://example.test/feed?token=REDACTED" {
+		t.Errorf("url = %q", got)
+	}
+}

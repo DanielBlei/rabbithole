@@ -4,6 +4,7 @@
 package feeds
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
 
 	"github.com/DanielBlei/rabbithole/internal/httpclient"
 )
@@ -89,6 +92,63 @@ func TestFetchAllSkipsBadFeed(t *testing.T) {
 	}
 	if results[0].Source.Name != "Bad" {
 		t.Errorf("result source = %q, want Bad", results[0].Source.Name)
+	}
+}
+
+func TestFetchAllWarnsWithRedactedQueryCredentials(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Close()
+
+	var logs bytes.Buffer
+	ctx := zerolog.New(&logs).Level(zerolog.WarnLevel).WithContext(t.Context())
+	redactedURL := srv.URL + "/feed"
+	results := FetchAll(ctx, srv.Client(), []Source{
+		{Name: "Bad", URL: redactedURL + "?token=synthetic-secret"},
+	})
+	if len(results) != 1 || results[0].Err == nil {
+		t.Fatalf("results = %+v, want one failure", results)
+	}
+	if strings.Contains(logs.String(), "synthetic-secret") ||
+		strings.Contains(logs.String(), "synthetic-expected") {
+		t.Fatalf("warning log leaked a query credential: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "token=REDACTED") ||
+		!strings.Contains(logs.String(), redactedURL) {
+		t.Fatalf("warning log lacks the redacted URL: %s", logs.String())
+	}
+}
+
+func TestNewClientContinuesAuthenticatedFeedRetrieval(t *testing.T) {
+	t.Setenv(httpclient.AllowPrivateEnv, "1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" && r.URL.Query().Get("token") != "synthetic-query" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/basic" {
+			user, pass, ok := r.BasicAuth()
+			if !ok || user != "synthetic-user" || pass != "synthetic-password" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(sampleRSS))
+	}))
+	defer srv.Close()
+
+	client := NewClient("test")
+	results := FetchAll(context.Background(), client, []Source{
+		{Name: "Query", URL: srv.URL + "/token?token=synthetic-query"},
+		{Name: "Basic", URL: strings.Replace(srv.URL+"/basic", "http://", "http://synthetic-user:synthetic-password@", 1)},
+	})
+	for _, result := range results {
+		if result.Err != nil {
+			t.Fatalf("%s fetch error: %v", result.Source.Name, result.Err)
+		}
+		if len(result.Items) != 2 {
+			t.Fatalf("%s items = %d, want 2", result.Source.Name, len(result.Items))
+		}
 	}
 }
 

@@ -101,6 +101,39 @@ func postApply(t *testing.T, w *Web, yaml string, pick ...string) *httptest.Resp
 	return rec
 }
 
+func TestSourcesImportPreviewRedactsURLCredentials(t *testing.T) {
+	w, _ := sourcesTestWeb(t, config.FeedsDoc{})
+	body := postPreview(t, w, "feeds.yaml", `feeds:
+  - name: Private
+    url: https://user:pass@example.test/feed?token=synthetic-secret
+`).Body.String()
+
+	if strings.Contains(body, "synthetic-password") || strings.Contains(body, "synthetic-secret") ||
+		strings.Contains(body, "://user:pass@") {
+		t.Fatalf("import preview leaked credentials: %s", body)
+	}
+	if !strings.Contains(body, "https://example.test/feed?token=REDACTED") {
+		t.Fatalf("import preview lacks the redacted URL: %s", body)
+	}
+}
+
+func TestSourcesImportPreviewRedactsInvalidURLReasons(t *testing.T) {
+	w, _ := sourcesTestWeb(t, config.FeedsDoc{})
+	body := postPreview(t, w, "feeds.yaml", `feeds:
+  - name: Invalid
+    url: ftp://synthetic-user:synthetic-password@example.test/feed?token=synthetic-secret
+`).Body.String()
+
+	if strings.Contains(body, "synthetic-password") || strings.Contains(body, "synthetic-secret") ||
+		strings.Contains(body, "://synthetic-user:synthetic-password@") ||
+		strings.Contains(body, "://synthetic-user@") {
+		t.Fatalf("invalid import reason leaked credentials: %s", body)
+	}
+	if !strings.Contains(body, `url must start with http:// or https://, got &#34;ftp://example.test/feed?token=REDACTED&#34;`) {
+		t.Fatalf("invalid import reason lacks the redacted URL: %s", body)
+	}
+}
+
 var pickInputRe = regexp.MustCompile(`<input[^>]*data-plan-pick[^>]*>`)
 
 // pickInputs returns the attributes of every row checkbox, in file order.
@@ -190,7 +223,9 @@ func TestSourcesImportPreviewShowsEveryStatus(t *testing.T) {
 		key     string
 		checked bool
 	}{
-		{"https://gamma.test/feed", true}, {"https://delta.test/feed", true}, {"https://gone.test/feed", false},
+		{config.FeedID(config.FeedURLKey("https://gamma.test/feed")), true},
+		{config.FeedID(config.FeedURLKey("https://delta.test/feed")), true},
+		{config.FeedID(config.FeedURLKey("https://gone.test/feed")), false},
 	}
 	for i, p := range wantPick {
 		wantAttrs(t, "pick", picks[i], map[string]string{"value": p.key, "name": "pick"})
@@ -210,7 +245,7 @@ func TestSourcesImportPreviewShowsEveryStatus(t *testing.T) {
 		`tag tag--clip tag--c`,
 		"Select all new",
 		"Add 2",
-		`name="yaml"`,
+		`name="plan"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("plan lacks %q; body=%s", want, body)
@@ -429,12 +464,12 @@ func TestSourcesSampleIsTheDocumentedExample(t *testing.T) {
 	}
 }
 
-// hiddenYAML is the value of the plan form's hidden "yaml" field, unescaped.
-func hiddenYAML(t *testing.T, body string) string {
+// hiddenPlan returns the value of the plan form's opaque plan field.
+func hiddenPlan(t *testing.T, body string) string {
 	t.Helper()
-	tag := regexp.MustCompile(`<input[^>]*name="yaml"[^>]*>`).FindString(body)
+	tag := regexp.MustCompile(`<input[^>]*name="plan"[^>]*>`).FindString(body)
 	if tag == "" {
-		t.Fatalf("no hidden yaml field; body=%s", body)
+		t.Fatalf("no hidden plan field; body=%s", body)
 	}
 	return parseTag(tag)["value"]
 }
@@ -450,9 +485,15 @@ feeds:
     url: https://rt2.test/feed
 `
 	body := postPreview(t, w, "rt.yaml", file).Body.String()
-	carried := hiddenYAML(t, body)
-	if carried != file {
-		t.Fatalf("hidden yaml = %q, want the file back byte for byte", carried)
+	planID := hiddenPlan(t, body)
+	planPicks := make([]string, 0, len(pickInputs(body)))
+	for _, pick := range pickInputs(body) {
+		if _, checked := pick["checked"]; checked {
+			planPicks = append(planPicks, pick["value"])
+		}
+	}
+	if strings.Contains(body, "friends <3") || strings.Contains(body, "https://rt.test/feed?a=1&b=2") {
+		t.Fatalf("plan form carried the raw uploaded file: %s", body)
 	}
 
 	doc, err := config.ParseFeeds([]byte(file))
@@ -463,7 +504,22 @@ feeds:
 	for _, f := range doc.Feeds {
 		keys = append(keys, config.FeedURLKey(f.URL))
 	}
-	postApply(t, w, carried, keys...)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("plan", planID)
+	for _, key := range planPicks {
+		_ = mw.WriteField("pick", key)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/sources/import/apply", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	w.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("apply: status = %d, want 200; body=%s", rec.Code, rec.Body)
+	}
 
 	byName := make(map[string]config.Feed)
 	for _, f := range mustFeeds(t, db) {

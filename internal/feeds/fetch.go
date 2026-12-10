@@ -20,6 +20,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/DanielBlei/rabbithole/internal/httpclient"
+	"github.com/DanielBlei/rabbithole/internal/redact"
 )
 
 // FetchTimeout bounds how long one source may take to fetch.
@@ -124,7 +125,7 @@ func fetchAll(ctx context.Context, client *http.Client, sources []Source, maxFee
 				At:              time.Now(),
 			}
 			if err != nil {
-				logger.Warn().Str("feed", src.Name).Err(err).Msg("skipping feed")
+				logger.Warn().Str("feed", src.Name).Str("error", redact.String(err.Error())).Msg("skipping feed")
 			} else {
 				logger.Debug().Str("feed", src.Name).Int("items", len(items)).
 					Str("elapsed", res.Elapsed.Round(100*time.Millisecond).String()).Msg("feed fetched")

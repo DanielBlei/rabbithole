@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DanielBlei/rabbithole/internal/config"
-	"github.com/DanielBlei/rabbithole/internal/redact"
+	"github.com/DanielBlei/rabbithole/internal/redactfeeds"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
@@ -354,8 +354,17 @@ func runSourcesImport(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	if _, err := fmt.Fprintf(out, "added %d feed(s), skipped %d already known (including deleted ones)\n",
-		res.Added, res.Skipped); err != nil {
+	summary := fmt.Sprintf(
+		"added %d feed(s), skipped %d already known (including deleted ones)",
+		res.Added, res.Skipped,
+	)
+	if res.Duplicates > 0 {
+		summary = fmt.Sprintf(
+			"added %d feed(s), skipped %d (%d already known including deleted ones, %d duplicates in this file)",
+			res.Added, res.Skipped, res.Skipped-res.Duplicates, res.Duplicates,
+		)
+	}
+	if _, err := fmt.Fprintln(out, summary); err != nil {
 		return err
 	}
 	for _, w := range res.Warnings {
@@ -378,7 +387,25 @@ func runSourcesExport(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	}
-	text, err := config.MarshalFeeds(redact.FeedsDoc(doc))
+	clean := redactfeeds.FeedsDoc(doc)
+	if _, err := fmt.Fprintln(cmd.ErrOrStderr(),
+		"warning: feed credentials are omitted from the export and may need to be re-entered after import"); err != nil {
+		return err
+	}
+	seen := make(map[string]int)
+	for _, feed := range clean.Feeds {
+		seen[feed.URL]++
+	}
+	for redactedURL, count := range seen {
+		if count > 1 {
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
+				"warning: multiple sources resolve to %s after credential redaction; review them before re-entering credentials\n",
+				redactedURL); err != nil {
+				return err
+			}
+		}
+	}
+	text, err := config.MarshalFeeds(clean)
 	if err != nil {
 		return err
 	}

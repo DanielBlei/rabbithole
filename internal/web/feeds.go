@@ -121,6 +121,11 @@ func isFailing(h store.FeedHealth) bool {
 
 // toFeedRow shapes one resolved feed plus its health into a display row.
 func toFeedRow(f config.ResolvedFeed, h store.FeedHealth, now time.Time) feedRowData {
+	h.URL = redact.URL(h.URL)
+	h.Error = redact.String(h.Error)
+	for i := range h.Recent {
+		h.Recent[i].Error = redact.String(h.Recent[i].Error)
+	}
 	row := feedRowData{
 		ID:       f.ID,
 		Name:     f.Name,

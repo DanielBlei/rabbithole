@@ -5,8 +5,6 @@ package redact
 
 import (
 	"testing"
-
-	"github.com/DanielBlei/rabbithole/internal/config"
 )
 
 func TestURL(t *testing.T) {
@@ -14,10 +12,17 @@ func TestURL(t *testing.T) {
 		{"https://user:pass@example.com/rss", "https://example.com/rss"},
 		{"https://user@example.com/rss", "https://example.com/rss"},
 		{"https://example.com/rss", "https://example.com/rss"},
-		{"https://example.com/rss?token=secret", "https://example.com/rss?token=secret"},
+		{"https://example.com/rss?token=secret", "https://example.com/rss?token=REDACTED"},
+		{"https://example.com/rss?TOKEN=synthetic-secret", "https://example.com/rss?TOKEN=REDACTED"},
+		{"https://example.com/rss?t%6Fken=synthetic-secret", "https://example.com/rss?token=REDACTED"},
+		{"https://example.com/rss?api_key=synthetic-key&id=42", "https://example.com/rss?api_key=REDACTED&id=42"},
+		{"https://example.com/rss?token=one&token=two", "https://example.com/rss?token=REDACTED&token=REDACTED"},
+		{"https://example.com/rss?token=p%40ss&path=%2Fx", "https://example.com/rss?path=%2Fx&token=REDACTED"},
+		{"https://user:p%40ss@example.com/rss", "https://example.com/rss"},
 		{"", ""},
 		{"::not a url::", ""},
-		{"https://user:p%40ss@example.com/rss", "https://example.com/rss"},
+		{"ftp://example.com/feed", "ftp://example.com/feed"},
+		{"https://example.com/rss?token=synthetic&&", "https://example.com/rss?token=REDACTED"},
 	}
 	for _, tt := range tests {
 		if got := URL(tt.in); got != tt.want {
@@ -31,30 +36,18 @@ func TestString(t *testing.T) {
 		{`Get "https://user:pass@example.com/rss": dial error`, `Get "https://example.com/rss": dial error`},
 		{`no url here`, `no url here`},
 		{`https://user@example.com/rss`, `https://example.com/rss`},
+		{`Get "https://example.com/rss?token=synthetic": dial error`, `Get "https://example.com/rss?token=REDACTED": dial error`},
+		{`https://bearer'secret@example.com/rss failed`, `https://example.com/rss failed`},
 		{`multiple https://a:b@x.test/ and https://c@d@y.test/`, `multiple https://x.test/ and https://y.test/`},
 		{``, ``},
+		{`broken https://user:pass@example.com/rss?token=%ZZ failed`, `broken [redacted URL] failed`},
+		{`Get "HTTP://user:pass@example.com/rss": failed`, `Get "http://example.com/rss": failed`},
+		{`invalid ftp://user:pass@example.com/rss?token=synthetic`, `invalid ftp://example.com/rss?token=REDACTED`},
+		{`invalid scheme://example.com/feed`, `invalid scheme://example.com/feed`},
 	}
 	for _, tt := range tests {
 		if got := String(tt.in); got != tt.want {
 			t.Errorf("String(%q) = %q, want %q", tt.in, got, tt.want)
 		}
-	}
-}
-
-func TestFeedsDoc(t *testing.T) {
-	doc := config.FeedsDoc{
-		Defaults: config.FeedDefaults{MaxItems: new(int)},
-		Feeds: []config.Feed{
-			{Name: "Private", URL: "https://user:pass@example.com/rss"},
-			{Name: "Public", URL: "https://example.com/public"},
-		},
-	}
-
-	got := FeedsDoc(doc)
-	if got.Feeds[0].URL != "https://example.com/rss" || got.Feeds[1].URL != "https://example.com/public" {
-		t.Errorf("FeedsDoc URLs = %q, %q", got.Feeds[0].URL, got.Feeds[1].URL)
-	}
-	if doc.Feeds[0].URL != "https://user:pass@example.com/rss" {
-		t.Errorf("input feed URL was changed to %q", doc.Feeds[0].URL)
 	}
 }

@@ -444,6 +444,46 @@ func TestToFeedRowFailingSince(t *testing.T) {
 	})
 }
 
+func TestToFeedRowRedactsHistoricalCredentials(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	f := config.ResolvedFeed{
+		ID: "f1", Name: "Example",
+		URL:     "https://synthetic-user:synthetic-password@example.test/feed",
+		Enabled: true,
+	}
+	h := store.FeedHealth{
+		FeedID:     f.ID,
+		URL:        "https://legacy-user:legacy-password@example.test/history",
+		LastFetch:  now.Add(-time.Minute),
+		Status:     store.FeedStatusError,
+		Error:      `Get "https://error-user:error-password@example.test/feed?token=error-secret": 500`,
+		FailStreak: 1,
+		Recent: []store.FeedAttempt{{
+			Status: store.FeedStatusError,
+			Error:  `Get "https://attempt-user:attempt-password@example.test/feed": 500`,
+			At:     now.Add(-time.Minute),
+		}},
+	}
+
+	row := toFeedRow(f, h, now)
+	if row.URL != "https://example.test/feed" {
+		t.Errorf("URL = %q", row.URL)
+	}
+	if row.Detail != `Get "https://example.test/feed?token=REDACTED": 500` {
+		t.Errorf("Detail = %q", row.Detail)
+	}
+	if got := row.Ticks[len(row.Ticks)-1].Title; !strings.Contains(got, "https://example.test/feed") || strings.Contains(got, "attempt-") {
+		t.Errorf("tick title = %q", got)
+	}
+	for _, secret := range []string{
+		"synthetic-password", "legacy-password", "error-password", "error-secret", "attempt-password",
+	} {
+		if strings.Contains(fmt.Sprintf("%+v", row), secret) {
+			t.Errorf("row leaks %q", secret)
+		}
+	}
+}
+
 func TestToFeedRowTicks(t *testing.T) {
 	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
 	at := func(ago time.Duration, status string) store.FeedAttempt {

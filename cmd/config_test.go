@@ -431,14 +431,40 @@ func TestSourcesExportRedactsURLCredentials(t *testing.T) {
 	e.mustRun("sources", "import", e.write("feeds.yaml", `feeds:
   - name: Private
     url: https://user:pass@example.com/rss
+  - name: Also Private
+    url: https://other:synthetic-other@example.com/rss
+  - name: Token
+    url: https://example.com/token?token=synthetic-secret
 `))
 
-	out := e.mustRun("sources", "export")
-	if strings.Contains(out, "user:pass@") || strings.Contains(out, "://user:") {
+	out, errOut, err := e.run("sources", "export")
+	if err != nil {
+		t.Fatalf("sources export: %v", err)
+	}
+	if strings.Contains(out, "user:pass@") || strings.Contains(out, "://user:") ||
+		strings.Contains(out, "synthetic-secret") {
 		t.Errorf("export leaked feed credentials:\n%s", out)
 	}
-	if !strings.Contains(out, "https://example.com/rss") {
+	if !strings.Contains(out, "https://example.com/rss") ||
+		!strings.Contains(out, "https://example.com/token?token=REDACTED") {
 		t.Errorf("export lacks the redacted URL:\n%s", out)
+	}
+	if !strings.Contains(errOut, "multiple sources resolve to https://example.com/rss after credential redaction") {
+		t.Errorf("export lacks the collision warning:\n%s", errOut)
+	}
+	if !strings.Contains(errOut, "credentials are omitted from the export") {
+		t.Errorf("export lacks credential wording on stderr:\n%s", errOut)
+	}
+
+	exported := e.path("redacted-export.yaml")
+	e.mustRun("sources", "export", "-o", exported)
+	fresh := newCLIEnv(t)
+	imported, _, err := fresh.run("sources", "import", exported)
+	if err != nil {
+		t.Fatalf("import redacted export: %v", err)
+	}
+	if !strings.Contains(imported, "added 2 feed(s), skipped 1 (0 already known including deleted ones, 1 duplicates in this file)") {
+		t.Errorf("redacted export import summary is misleading:\n%s", imported)
 	}
 }
 

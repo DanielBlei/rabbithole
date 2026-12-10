@@ -478,9 +478,10 @@ func (s *Store) SetDefaultSince(ctx context.Context, since config.Duration) erro
 // declared but the store wouldn't take; they are worth surfacing but never
 // worth failing a boot over.
 type SeedResult struct {
-	Added    int
-	Skipped  int
-	Warnings []string
+	Added      int
+	Skipped    int
+	Duplicates int
+	Warnings   []string
 }
 
 // SeedFeeds imports feeds from the seed file that the store has never seen.
@@ -496,6 +497,10 @@ func (s *Store) SeedFeeds(ctx context.Context, doc config.FeedsDoc) (SeedResult,
 	known, err := s.knownFeedKeys(ctx)
 	if err != nil {
 		return result, err
+	}
+	initial := make(map[string]bool, len(known))
+	for key, seen := range known {
+		initial[key] = seen
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -513,8 +518,19 @@ func (s *Store) SeedFeeds(ctx context.Context, doc config.FeedsDoc) (SeedResult,
 		}
 		// Entries duplicated inside the file are caught by the same map, since
 		// each insert adds its keys to it.
-		if known[feedURLKey(f.URL)] || known[feedNameKey(f.Name)] {
+		urlKey, nameKey := feedURLKey(f.URL), feedNameKey(f.Name)
+		switch {
+		case known[urlKey]:
 			result.Skipped++
+			if !initial[urlKey] {
+				result.Duplicates++
+			}
+			continue
+		case known[nameKey]:
+			result.Skipped++
+			if !initial[nameKey] {
+				result.Duplicates++
+			}
 			continue
 		}
 		id := config.FeedID(f.URL)
@@ -523,8 +539,8 @@ func (s *Store) SeedFeeds(ctx context.Context, doc config.FeedsDoc) (SeedResult,
 			now, now); err != nil {
 			return result, fmt.Errorf("seed feed %q: %w", f.Name, err)
 		}
-		known[feedURLKey(f.URL)] = true
-		known[feedNameKey(f.Name)] = true
+		known[urlKey] = true
+		known[nameKey] = true
 		result.Added++
 	}
 
