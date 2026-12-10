@@ -649,8 +649,10 @@ func (s *Web) handleSourceExport(w http.ResponseWriter, r *http.Request) {
 	}
 	for redactedURL, count := range seen {
 		if count > 1 {
-			data.Warnings = append(data.Warnings,
-				"Multiple sources resolve to "+redactedURL+" after credential redaction. Importing this file can treat them as duplicates; review them before re-entering credentials.")
+			data.Warnings = append(
+				data.Warnings,
+				"Multiple sources resolve to "+redactedURL+" after credential redaction. Importing this file can treat them as duplicates; review them before re-entering credentials.",
+			)
 		}
 	}
 	raw, err := config.MarshalFeeds(clean)

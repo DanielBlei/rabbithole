@@ -472,7 +472,8 @@ func TestToFeedRowRedactsHistoricalCredentials(t *testing.T) {
 	if row.Detail != `Get "https://example.test/feed?token=REDACTED": 500` {
 		t.Errorf("Detail = %q", row.Detail)
 	}
-	if got := row.Ticks[len(row.Ticks)-1].Title; !strings.Contains(got, "https://example.test/feed") || strings.Contains(got, "attempt-") {
+	if got := row.Ticks[len(row.Ticks)-1].Title; !strings.Contains(got, "https://example.test/feed") ||
+		strings.Contains(got, "attempt-") {
 		t.Errorf("tick title = %q", got)
 	}
 	for _, secret := range []string{

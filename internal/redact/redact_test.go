@@ -36,7 +36,10 @@ func TestString(t *testing.T) {
 		{`Get "https://user:pass@example.com/rss": dial error`, `Get "https://example.com/rss": dial error`},
 		{`no url here`, `no url here`},
 		{`https://user@example.com/rss`, `https://example.com/rss`},
-		{`Get "https://example.com/rss?token=synthetic": dial error`, `Get "https://example.com/rss?token=REDACTED": dial error`},
+		{
+			`Get "https://example.com/rss?token=synthetic": dial error`,
+			`Get "https://example.com/rss?token=REDACTED": dial error`,
+		},
 		{`https://bearer'secret@example.com/rss failed`, `https://example.com/rss failed`},
 		{`multiple https://a:b@x.test/ and https://c@d@y.test/`, `multiple https://x.test/ and https://y.test/`},
 		{``, ``},

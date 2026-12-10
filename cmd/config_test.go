@@ -463,7 +463,10 @@ func TestSourcesExportRedactsURLCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import redacted export: %v", err)
 	}
-	if !strings.Contains(imported, "added 2 feed(s), skipped 1 (0 already known including deleted ones, 1 duplicates in this file)") {
+	if !strings.Contains(
+		imported,
+		"added 2 feed(s), skipped 1 (0 already known including deleted ones, 1 duplicates in this file)",
+	) {
 		t.Errorf("redacted export import summary is misleading:\n%s", imported)
 	}
 }

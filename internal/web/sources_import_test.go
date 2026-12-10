@@ -129,7 +129,10 @@ func TestSourcesImportPreviewRedactsInvalidURLReasons(t *testing.T) {
 		strings.Contains(body, "://synthetic-user@") {
 		t.Fatalf("invalid import reason leaked credentials: %s", body)
 	}
-	if !strings.Contains(body, `url must start with http:// or https://, got &#34;ftp://example.test/feed?token=REDACTED&#34;`) {
+	if !strings.Contains(
+		body,
+		`url must start with http:// or https://, got &#34;ftp://example.test/feed?token=REDACTED&#34;`,
+	) {
 		t.Fatalf("invalid import reason lacks the redacted URL: %s", body)
 	}
 }
@@ -499,10 +502,6 @@ feeds:
 	doc, err := config.ParseFeeds([]byte(file))
 	if err != nil {
 		t.Fatalf("ParseFeeds: %v", err)
-	}
-	keys := make([]string, 0, len(doc.Feeds))
-	for _, f := range doc.Feeds {
-		keys = append(keys, config.FeedURLKey(f.URL))
 	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
