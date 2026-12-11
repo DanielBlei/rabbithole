@@ -93,7 +93,9 @@ func TestReleaseWorkflowGatesOnCI(t *testing.T) {
 	if check == nil {
 		t.Fatal("gate job does not query the CI workflow")
 	}
-	for _, want := range []string{"gh api", "head_sha=$SHA", "event=push", "status=success"} {
+	// The API's status= filter can miss a finished run, so the gate checks
+	// the conclusion here instead.
+	for _, want := range []string{"gh api", "head_sha=$SHA", "event=push", `conclusion == "success"`} {
 		if !strings.Contains(check.Run, want) {
 			t.Errorf("gate step does not contain %q", want)
 		}

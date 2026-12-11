@@ -131,7 +131,10 @@ func TestFeedChipsAndCountFollowWrites(t *testing.T) {
 }
 
 func TestFeedWarmReadsOverlap(t *testing.T) {
-	const delay = 40 * time.Millisecond
+	// A serial render pays the full 5*delay in sleeps, so the wide delay
+	// keeps a loaded CI runner's overhead from tipping a passing overlap
+	// over the limit.
+	const delay = 100 * time.Millisecond
 	w, l := countedWeb(t, 30)
 	get(t, w, "/feed")
 	l.take()
