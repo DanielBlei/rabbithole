@@ -5988,3 +5988,37 @@ a.navrail__item--cmd{text-decoration:none;}
   .cal-pop{animation:none;}
   .briefing-nav__cal,.cal__nav,.cal__day,.cal__week{transition:none;}
 }
+
+/* Classification rail (issue #40, Variant B): a bounded keyword summary under
+   the gauge. Chips are plain spans — never interactive. The distinction
+   between keywords (mentioned topics) and assumptions (inferred) is carried by
+   the leading ~ marker and the dashed border, not by colour alone. */
+.cls{margin:2px 0 4px 0;min-width:0;}
+.cls-list{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0;padding:0;list-style:none;min-width:0;}
+.cls-chip{display:inline-flex;align-items:center;gap:4px;max-width:14rem;padding:1px 9px;border-radius:var(--r-full);
+  font-size:1.1rem;line-height:1.5;color:var(--text-dim);background:var(--fill);border:1px solid var(--hairline);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.cls-chip--assumption{border-style:dashed;border-color:var(--caution-dim);color:var(--caution);background:transparent;}
+.cls-mark{font-weight:600;}
+.cls-more{display:inline-flex;align-items:center;gap:4px;padding:1px 9px;border-radius:var(--r-full);
+  font-size:1.1rem;line-height:1.5;color:var(--text-dim);border:1px solid transparent;white-space:nowrap;}
+.cls-more--dash{border-style:dashed;border-color:var(--caution-dim);color:var(--caution);}
+.cls-state{display:flex;align-items:center;gap:8px;margin:0;font-size:1.1rem;color:var(--text-dim);}
+.cls-state--pending{color:var(--caution);}
+.cls-state--failed{color:var(--warn);}
+.cls-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8;}
+.cls-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;white-space:nowrap;}
+@media (prefers-reduced-motion: no-preference){
+  .cls-state--pending .cls-dot{animation:cls-pulse 1.6s ease-in-out infinite;}
+}
+@keyframes cls-pulse{0%,100%{opacity:.35;}50%{opacity:.9;}}
+
+/* The dive block: the complete permitted set, in two separately labelled
+   groups. Keywords first — an assumption is never shown without one. */
+.dive-class{display:grid;gap:12px;margin:0 0 12px 0;}
+.dive-group h4{margin:0 0 6px 0;font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim);font-weight:600;}
+.dive-group h4 span{letter-spacing:normal;text-transform:none;font-weight:400;color:var(--text-dim);opacity:.85;margin-left:6px;}
+.dive-empty{margin:0;color:var(--text-dim);font-size:1.25rem;}
+.dive-prov{margin:0;color:var(--text-dim);font-size:1.05rem;letter-spacing:.02em;}
+.dive-error{margin:0;color:var(--text-dim);font-size:1.25rem;line-height:1.5;}
+.dive-error strong{color:var(--warn);font-weight:600;}

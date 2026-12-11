@@ -385,10 +385,20 @@ func canonicalLabels(labels []string) ([]canonicalLabel, error) {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidTag, err)
 		}
 		if utf8.RuneCountInString(slug) > maxTagSlugRunes {
-			return nil, fmt.Errorf("%w: slug %q exceeds %d characters", ErrInvalidTag, slug, maxTagSlugRunes)
+			return nil, fmt.Errorf(
+				"%w: slug %q exceeds %d characters",
+				ErrInvalidTag,
+				slug,
+				maxTagSlugRunes,
+			)
 		}
 		if utf8.RuneCountInString(label) > maxTagLabelRunes {
-			return nil, fmt.Errorf("%w: label %q exceeds %d characters", ErrInvalidTag, label, maxTagLabelRunes)
+			return nil, fmt.Errorf(
+				"%w: label %q exceeds %d characters",
+				ErrInvalidTag,
+				label,
+				maxTagLabelRunes,
+			)
 		}
 		if _, ok := seen[slug]; ok {
 			continue
@@ -448,7 +458,8 @@ func isControlRune(r rune) bool {
 // and the following lookup finds the winner's row.
 func (s *Store) ensureTagTx(ctx context.Context, tx *sql.Tx, label canonicalLabel) (int64, error) {
 	var tagID int64
-	err := s.txQueryRow(ctx, tx, "SELECT tag_id FROM tag_aliases WHERE alias = ?", label.Slug).Scan(&tagID)
+	err := s.txQueryRow(ctx, tx, "SELECT tag_id FROM tag_aliases WHERE alias = ?", label.Slug).
+		Scan(&tagID)
 	if err == nil {
 		return tagID, nil
 	}
@@ -486,7 +497,11 @@ func (s *Store) AddTagAlias(ctx context.Context, alias, canonical string) error 
 			ErrInvalidTag, canonicalText, maxTagLabelRunes)
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		tagID, err := s.ensureTagTx(ctx, tx, canonicalLabel{Slug: canonicalSlug, Label: canonicalText})
+		tagID, err := s.ensureTagTx(
+			ctx,
+			tx,
+			canonicalLabel{Slug: canonicalSlug, Label: canonicalText},
+		)
 		if err != nil {
 			return err
 		}
@@ -531,7 +546,11 @@ func (s *Store) ListTags(ctx context.Context) ([]TagInfo, error) {
 }
 
 // TagsForItem returns the item's content tags, keywords first.
-func (s *Store) TagsForItem(ctx context.Context, itemID string, kinds ...string) ([]ItemTag, error) {
+func (s *Store) TagsForItem(
+	ctx context.Context,
+	itemID string,
+	kinds ...string,
+) ([]ItemTag, error) {
 	q := `SELECT t.slug, t.label, it.kind, it.classifier_version
 		FROM item_tags it JOIN tags t ON t.id = it.tag_id
 		WHERE it.item_id = ?`
@@ -560,8 +579,119 @@ func (s *Store) TagsForItem(ctx context.Context, itemID string, kinds ...string)
 	return out, rows.Err()
 }
 
+// TagsForItems batch-loads tags for many items in a single query, keyed by
+// item ID. The per-item order matches TagsForItem (keywords first, then slug),
+// so callers can treat the two interchangeably. Feed pages use this to avoid
+// one query per row.
+func (s *Store) TagsForItems(
+	ctx context.Context,
+	itemIDs []string,
+	kinds ...string,
+) (map[string][]ItemTag, error) {
+	out := make(map[string][]ItemTag, len(itemIDs))
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(itemIDs))
+	seen := make(map[string]struct{}, len(itemIDs))
+	for _, id := range itemIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	args := make([]any, 0, len(ids)+len(kinds))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	q := `SELECT it.item_id, t.slug, t.label, it.kind, it.classifier_version
+		FROM item_tags it JOIN tags t ON t.id = it.tag_id
+		WHERE it.item_id IN (` + placeholders(len(ids)) + `)`
+	if len(kinds) > 0 {
+		q += " AND it.kind IN (" + placeholders(len(kinds)) + ")"
+		for _, kind := range kinds {
+			args = append(args, kind)
+		}
+	}
+	q += " ORDER BY it.item_id ASC, CASE it.kind WHEN 'keyword' THEN 0 ELSE 1 END, t.slug ASC"
+	rows, err := s.query(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query item tags: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			itemID string
+			tag    ItemTag
+		)
+		if err := rows.Scan(&itemID, &tag.Slug, &tag.Label, &tag.Kind, &tag.ClassifierVersion); err != nil {
+			return nil, fmt.Errorf("scan item tags: %w", err)
+		}
+		out[itemID] = append(out[itemID], tag)
+	}
+	return out, rows.Err()
+}
+
+// ClassificationStatesForItems batch-loads the classification queue state for
+// many items in a single query, keyed by item ID. Items with no queue row are
+// absent from the map, which callers read as "not classified yet".
+func (s *Store) ClassificationStatesForItems(
+	ctx context.Context,
+	itemIDs []string,
+) (map[string]ClassificationState, error) {
+	out := make(map[string]ClassificationState, len(itemIDs))
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(itemIDs))
+	seen := make(map[string]struct{}, len(itemIDs))
+	for _, id := range itemIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.query(ctx,
+		`SELECT item_id, classifier_version, status, attempts,
+			next_attempt_at, last_error, updated_at, claim_token, claim_expires_at
+		FROM item_classification WHERE item_id IN (`+placeholders(len(ids))+`)`,
+		args...)
+	if err != nil {
+		return nil, fmt.Errorf("query classification states: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			state   ClassificationState
+			next    sql.NullTime
+			expires sql.NullTime
+			upd     time.Time
+		)
+		if err := rows.Scan(&state.ItemID, &state.ClassifierVersion, &state.Status, &state.Attempts,
+			&next, &state.LastError, &upd, &state.ClaimToken, &expires); err != nil {
+			return nil, fmt.Errorf("scan classification state: %w", err)
+		}
+		state.NextAttemptAt = utcTimePtr(next)
+		state.ClaimExpiresAt = utcTimePtr(expires)
+		state.UpdatedAt = utcTime(upd)
+		out[state.ItemID] = state
+	}
+	return out, rows.Err()
+}
+
 // ItemsForTag returns items carrying the content tag slug, newest first.
-func (s *Store) ItemsForTag(ctx context.Context, slug string, kinds []string, page Page) ([]ItemRow, error) {
+func (s *Store) ItemsForTag(
+	ctx context.Context,
+	slug string,
+	kinds []string,
+	page Page,
+) ([]ItemRow, error) {
 	if err := tagspkg.Validate(slug); err != nil {
 		return nil, fmt.Errorf("%w: tag %q", ErrInvalidFilter, slug)
 	}
@@ -602,7 +732,12 @@ func (s *Store) ItemsForTag(ctx context.Context, slug string, kinds []string, pa
 
 // TopTags returns the most frequent content tags since the cutoff. A zero
 // cutoff defaults to 30 days and limit <= 0 to 50, matching the design.
-func (s *Store) TopTags(ctx context.Context, since time.Time, kinds []string, limit int) ([]TagCount, error) {
+func (s *Store) TopTags(
+	ctx context.Context,
+	since time.Time,
+	kinds []string,
+	limit int,
+) ([]TagCount, error) {
 	if since.IsZero() {
 		since = time.Now().Add(-30 * 24 * time.Hour)
 	}
@@ -644,7 +779,12 @@ func (s *Store) TopTags(ctx context.Context, since time.Time, kinds []string, li
 // set, which also clears its attempt count for a manual retry. A same-version
 // claim is left untouched — active work already owns the item — while a
 // version change or force invalidates it, because that verdict is obsolete.
-func (s *Store) EnqueueClassification(ctx context.Context, itemIDs []string, version int, force bool) (int, error) {
+func (s *Store) EnqueueClassification(
+	ctx context.Context,
+	itemIDs []string,
+	version int,
+	force bool,
+) (int, error) {
 	if version < 1 {
 		return 0, fmt.Errorf("classifier version must be positive, got %d", version)
 	}
@@ -738,7 +878,11 @@ func (s *Store) EligibleClassificationItems(
 // not yet classified at version, newest first. It is the selection half of a
 // backfill: the caller can enqueue those items and then keep synchronous work
 // scoped to exactly this set instead of rediscovering the whole queue.
-func (s *Store) SelectBackfillItems(ctx context.Context, cutoff time.Time, limit, version int) ([]string, error) {
+func (s *Store) SelectBackfillItems(
+	ctx context.Context,
+	cutoff time.Time,
+	limit, version int,
+) ([]string, error) {
 	items, err := s.EligibleClassificationItems(ctx, cutoff, limit, version)
 	if err != nil {
 		return nil, err
@@ -752,7 +896,11 @@ func (s *Store) SelectBackfillItems(ctx context.Context, cutoff time.Time, limit
 
 // EnqueueBackfill queues scored items in the window that are not yet classified
 // at version, and returns how many rows became claimable.
-func (s *Store) EnqueueBackfill(ctx context.Context, cutoff time.Time, limit, version int) (int, error) {
+func (s *Store) EnqueueBackfill(
+	ctx context.Context,
+	cutoff time.Time,
+	limit, version int,
+) (int, error) {
 	ids, err := s.SelectBackfillItems(ctx, cutoff, limit, version)
 	if err != nil {
 		return 0, err
@@ -983,7 +1131,10 @@ func (s *Store) claimClassification(
 		if tags != "" {
 			item.Tags = strings.Split(tags, ",")
 		}
-		out = append(out, ClassificationCandidate{Item: item, Attempts: attempts, ClaimToken: token})
+		out = append(
+			out,
+			ClassificationCandidate{Item: item, Attempts: attempts, ClaimToken: token},
+		)
 	}
 	if err := items.Err(); err != nil {
 		return nil, fmt.Errorf("read claimed items: %w", err)
@@ -1071,7 +1222,10 @@ func (s *Store) MarkClassificationFailed(
 }
 
 // ClassificationState returns the queue row for item, and false when none exists.
-func (s *Store) ClassificationState(ctx context.Context, itemID string) (ClassificationState, bool, error) {
+func (s *Store) ClassificationState(
+	ctx context.Context,
+	itemID string,
+) (ClassificationState, bool, error) {
 	var (
 		state   ClassificationState
 		next    sql.NullTime

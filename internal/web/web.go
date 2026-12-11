@@ -584,6 +584,9 @@ type rowData struct {
 	TagsAttr string
 	// Brief is the on-demand Decision Brief state rendered in the dive panel.
 	Brief briefView
+	// Classification is the row's bounded rail and the dive block's complete
+	// labelled record. The zero value renders nothing.
+	Classification classificationView
 }
 
 // feedQuery is one parsed /feed query: the store filter the rows are drawn
@@ -1357,7 +1360,9 @@ func toRows(rows []store.ItemRow) []rowData {
 	return out
 }
 
-// toRows builds the feed page's rows and loads every brief state in one query.
+// toRows builds the feed page's rows and loads every brief state and every
+// classification in two batched queries. A per-item failure degrades that
+// item's panel, never the page.
 func (s *Web) toRows(ctx context.Context, rows []store.ItemRow) []rowData {
 	out := toRows(rows)
 	ids := make([]string, len(rows))
@@ -1369,21 +1374,49 @@ func (s *Web) toRows(ctx context.Context, rows []store.ItemRow) []rowData {
 		logBriefStorageFailure(err, "brief_statuses", "", false)
 	}
 	applyBriefViews(out, snaps, err)
+	s.applyClassificationViews(ctx, out, ids)
 	return out
 }
 
-// toRow builds one row's view model including its brief state, for the
-// fragments mutation handlers swap back in place.
+// toRow builds one row's view model including its brief state and
+// classification, for the fragments mutation handlers swap back in place.
 func (s *Web) toRow(ctx context.Context, row store.ItemRow) rowData {
 	rd := toRow(row)
 	snap, err := s.briefs.StatusByID(ctx, row.ID)
 	if err != nil {
 		logBriefStorageFailure(err, "brief_row", row.ID, false)
 		rd.Brief = unavailableView(row.ID)
-		return rd
+	} else {
+		rd.Brief = briefViewFor(row.ID, snap, true)
 	}
-	rd.Brief = briefViewFor(row.ID, snap, true)
-	return rd
+	out := []rowData{rd}
+	s.applyClassificationViews(ctx, out, []string{row.ID})
+	return out[0]
+}
+
+// applyClassificationViews fills each row's classification rail and dive block
+// from two batched queries — tags and queue states — so a page of rows never
+// runs one query per item. When classification display is hidden, or a read
+// fails, the rows render nothing classification-shaped.
+func (s *Web) applyClassificationViews(ctx context.Context, out []rowData, ids []string) {
+	prefs := s.classificationPrefsFor(ctx)
+	if !prefs.Keywords {
+		return
+	}
+	tags, err := s.db.TagsForItems(ctx, ids)
+	if err != nil {
+		log.Warn().Err(err).Msg("loading item tags; leaving classification out of the rows")
+		return
+	}
+	states, err := s.db.ClassificationStatesForItems(ctx, ids)
+	if err != nil {
+		log.Warn().Err(err).Msg("loading classification states; leaving classification out of the rows")
+		return
+	}
+	for i := range out {
+		state, ok := states[out[i].ID]
+		out[i].Classification = classificationViewFor(tags[out[i].ID], state, ok, prefs)
+	}
 }
 
 // toRow builds the view model for a single item. Used both for the full page

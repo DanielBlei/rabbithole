@@ -963,3 +963,112 @@ func TestRestoreDemoItem(t *testing.T) {
 		t.Errorf("status = %q, want unread", row.Status)
 	}
 }
+
+func TestTagsForItemsBatchMatchesSingleItem(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seedScoredItem(t, db, "a", now.Add(-time.Hour))
+	seedScoredItem(t, db, "b", now.Add(-2*time.Hour))
+	seedScoredItem(t, db, "c", now.Add(-3*time.Hour))
+	if _, err := db.ReplaceItemTags(ctx, "a", 1, "", []string{"vLLM", "backoff"}, []string{"inference"}); err != nil {
+		t.Fatalf("ReplaceItemTags(a): %v", err)
+	}
+	if _, err := db.ReplaceItemTags(ctx, "b", 1, "", []string{"postgres", "indexes"}, nil); err != nil {
+		t.Fatalf("ReplaceItemTags(b): %v", err)
+	}
+
+	got, err := db.TagsForItems(ctx, []string{"a", "b", "missing"})
+	if err != nil {
+		t.Fatalf("TagsForItems: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("items with tags = %d, want 2 (%v)", len(got), got)
+	}
+	for _, id := range []string{"a", "b"} {
+		single, err := db.TagsForItem(ctx, id)
+		if err != nil {
+			t.Fatalf("TagsForItem(%s): %v", id, err)
+		}
+		batch := got[id]
+		if len(batch) != len(single) {
+			t.Fatalf("%s: batch = %+v, single = %+v", id, batch, single)
+		}
+		for i := range single {
+			if batch[i] != single[i] {
+				t.Fatalf("%s: batch[%d] = %+v, single = %+v", id, i, batch[i], single[i])
+			}
+		}
+	}
+	if len(got["a"]) != 3 {
+		t.Fatalf("item a tags = %+v, want 3", got["a"])
+	}
+	if got["a"][0].Kind != TagKindKeyword || got["a"][2].Kind != TagKindAssumption {
+		t.Fatalf("item a order = %+v, want keywords first", got["a"])
+	}
+
+	kw, err := db.TagsForItems(ctx, []string{"a", "b"}, TagKindKeyword)
+	if err != nil {
+		t.Fatalf("TagsForItems(keywords): %v", err)
+	}
+	for id, tags := range kw {
+		for _, tag := range tags {
+			if tag.Kind != TagKindKeyword {
+				t.Errorf("%s: kind = %q, want keyword only", id, tag.Kind)
+			}
+		}
+	}
+
+	empty, err := db.TagsForItems(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("nil ids = %v, %v", empty, err)
+	}
+}
+
+func TestClassificationStatesForItemsBatch(t *testing.T) {
+	db := openTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seedScoredItem(t, db, "ok", now.Add(-time.Hour))
+	seedScoredItem(t, db, "pending", now.Add(-2*time.Hour))
+	seedScoredItem(t, db, "failed", now.Add(-3*time.Hour))
+	seedScoredItem(t, db, "absent", now.Add(-4*time.Hour))
+	if _, err := db.ReplaceItemTags(ctx, "ok", 1, "", []string{"go"}, []string{"concurrency"}); err != nil {
+		t.Fatalf("ReplaceItemTags(ok): %v", err)
+	}
+	if _, err := db.EnqueueClassification(ctx, []string{"pending"}, 1, false); err != nil {
+		t.Fatalf("EnqueueClassification(pending): %v", err)
+	}
+	if err := db.MarkClassificationFailed(ctx, "failed", 1, 2, "not valid JSON", now.Add(time.Minute), ""); err != nil {
+		t.Fatalf("MarkClassificationFailed: %v", err)
+	}
+
+	got, err := db.ClassificationStatesForItems(ctx, []string{"ok", "pending", "failed", "absent", "missing"})
+	if err != nil {
+		t.Fatalf("ClassificationStatesForItems: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("states = %+v, want 3 (absent and missing have no row)", got)
+	}
+	if got["ok"].Status != ClassificationOK {
+		t.Errorf("ok status = %q", got["ok"].Status)
+	}
+	if got["pending"].Status != ClassificationPending {
+		t.Errorf("pending status = %q", got["pending"].Status)
+	}
+	if got["failed"].Status != ClassificationFailed || got["failed"].Attempts != 2 {
+		t.Errorf("failed = %+v", got["failed"])
+	}
+	single, ok, err := db.ClassificationState(ctx, "failed")
+	if err != nil || !ok {
+		t.Fatalf("ClassificationState(failed) = %+v, %v, %v", single, ok, err)
+	}
+	if single.Status != got["failed"].Status || single.Attempts != got["failed"].Attempts {
+		t.Errorf("batch = %+v, single = %+v", got["failed"], single)
+	}
+
+	empty, err := db.ClassificationStatesForItems(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("nil ids = %v, %v", empty, err)
+	}
+}

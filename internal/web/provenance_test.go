@@ -31,7 +31,11 @@ func TestLinklessItemRowRendersWithoutEmptyAnchor(t *testing.T) {
 	data := toRow(store.ItemRow{
 		ID: "linkless", Source: "S", Title: "Link-less title", LLMScore: &score,
 	})
-	tpl, err := htmltemplate.ParseFiles("templates/partials/row.html", "templates/partials/brief.html")
+	tpl, err := htmltemplate.ParseFiles(
+		"templates/partials/row.html",
+		"templates/partials/brief.html",
+		"templates/partials/classification.html",
+	)
 	if err != nil {
 		t.Fatalf("parse row template: %v", err)
 	}

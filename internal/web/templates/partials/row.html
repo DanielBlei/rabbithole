@@ -16,6 +16,7 @@
   </div>
   <div class="line1"><span class="time">{{.Time}}</span><span class="title">{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}</span></div>
   <div class="gauge"><span class="gauge-bar" style="--score:{{.Score}};" data-score="{{.Score}}" tabindex="0" aria-label="Score {{.Score}} out of 10" data-tip="score {{.Score}} / 10"><span class="bar {{.Tier}}">{{.GaugeBar}}</span></span><span class="gauge__meta">{{.Source}} &middot; {{.Date}}</span></div>
+  {{template "classificationRail" .}}
   <div class="toggles">
     <input type="radio" name="tg{{.ID}}" id="tg-why-{{.ID}}" class="tg-radio tg-radio-why">
     <input type="radio" name="tg{{.ID}}" id="tg-note-{{.ID}}" class="tg-radio tg-radio-note">
@@ -63,7 +64,7 @@
         </div>
       </form>
     </div>
-    <div class="tg-panel tg-panel-dive">{{template "brief_panel" .Brief}}</div>
+    <div class="tg-panel tg-panel-dive">{{template "classificationDive" .}}{{template "brief_panel" .Brief}}</div>
   </div>
   <button type="button" class="bookmark{{if .Bookmarked}} is-saved{{end}}"
     hx-post="/items/{{.ID}}/bookmark" hx-target="closest .row" hx-swap="outerHTML"

@@ -1,0 +1,70 @@
+{{/* The classification presentation, shared by the row rail and the dive
+     panel. One view model feeds both (internal/web/classification.go), so the
+     two cannot drift apart. Chips are never interactive. Keywords are
+     explicitly mentioned topics, not verified facts; assumptions are inferred
+     topics or relationships, and are never shown without keywords. */}}
+{{define "classificationRail"}}
+{{- with .Classification}}
+{{- if .Rail}}
+<div class="cls">
+  {{- if eq .State "ok"}}
+  <ul class="cls-list" aria-label="Topics mentioned in this item">
+    {{- range .RowKeywords}}
+    <li><span class="cls-chip" data-kind="keyword" data-slug="{{.Slug}}" title="{{.Label}}">{{.Label}}</span></li>
+    {{- end}}
+    {{- if .MoreKeywords}}
+    <li><span class="cls-more"><span class="cls-sr">More keywords: </span>+{{.MoreKeywords}} keyword{{if gt .MoreKeywords 1}}s{{end}}</span></li>
+    {{- end}}
+    {{- if .AssumptionCount}}
+    <li><span class="cls-more cls-more--dash"><span class="cls-mark" aria-hidden="true">~</span><span class="cls-sr">Inferred assumptions: </span>{{.AssumptionCount}} inferred</span></li>
+    {{- end}}
+  </ul>
+  {{- else if eq .State "pending"}}
+  <p class="cls-state cls-state--pending"><span class="cls-dot" aria-hidden="true"></span>classifying&hellip;<span class="cls-sr"> The classifier has not produced a verdict yet.</span></p>
+  {{- else if eq .State "failed"}}
+  <p class="cls-state cls-state--failed"><span class="cls-dot" aria-hidden="true"></span>classification unavailable</p>
+  {{- end}}
+</div>
+{{- end}}
+{{- end}}
+{{end}}
+
+{{define "classificationDive"}}
+{{- with .Classification}}
+{{- if .Detail}}
+<div class="dive-class">
+  {{- if eq .State "ok"}}
+    {{- if .HasTags}}
+    <section class="dive-group" aria-labelledby="cls-kw-{{$.ID}}">
+      <h4 id="cls-kw-{{$.ID}}">Keywords <span>topics mentioned in the content</span></h4>
+      <ul class="cls-list">
+        {{- range .Keywords}}
+        <li><span class="cls-chip" data-kind="keyword" data-slug="{{.Slug}}">{{.Label}}</span></li>
+        {{- end}}
+      </ul>
+    </section>
+      {{- if .Assumptions}}
+    <section class="dive-group" aria-labelledby="cls-as-{{$.ID}}">
+      <h4 id="cls-as-{{$.ID}}">Assumptions <span>inferred, never shown alone</span></h4>
+      <ul class="cls-list">
+        {{- range .Assumptions}}
+        <li><span class="cls-chip cls-chip--assumption" data-kind="assumption" data-slug="{{.Slug}}"><span class="cls-mark" aria-hidden="true">~</span><span class="cls-sr">Inferred: </span>{{.Label}}</span></li>
+        {{- end}}
+      </ul>
+    </section>
+      {{- end}}
+    {{- else}}
+    <p class="dive-empty">No content tags were found for this item.</p>
+    {{- end}}
+    {{- if .Provenance}}<p class="dive-prov">{{.Provenance}}</p>{{end}}
+  {{- else if eq .State "pending"}}
+    <p class="cls-state cls-state--pending"><span class="cls-dot" aria-hidden="true"></span>Waiting for the classifier worker. Ingestion, scoring and the item list are unaffected.</p>
+  {{- else if eq .State "failed"}}
+    <p class="dive-error"><strong>Classification failed.</strong> The classifier could not produce a usable verdict{{if .Attempts}} after {{.Attempts}} attempt{{if gt .Attempts 1}}s{{end}}{{end}}. Ingestion, scoring and the item list are unaffected.</p>
+  {{- else if eq .State "missing"}}
+    <p class="dive-empty">Not classified yet.</p>
+  {{- end}}
+</div>
+{{- end}}
+{{- end}}
+{{end}}

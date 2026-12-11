@@ -57,6 +57,17 @@ func (c ClassificationConfig) ResolvedAPIKey() (string, error) {
 // ThinkEnabled reports whether reasoning is on. Unset means off until defaults fill it.
 func (c ClassificationConfig) ThinkEnabled() bool { return c.Think != nil && *c.Think }
 
+// ShowKeywordsEnabled reports whether keyword chips are displayed. Unset means on.
+func (c ClassificationConfig) ShowKeywordsEnabled() bool {
+	return c.ShowKeywords == nil || *c.ShowKeywords
+}
+
+// ShowAssumptionsEnabled reports whether assumption chips are displayed. Unset
+// means off, and assumptions are never displayed without keywords.
+func (c ClassificationConfig) ShowAssumptionsEnabled() bool {
+	return c.ShowAssumptions != nil && *c.ShowAssumptions && c.ShowKeywordsEnabled()
+}
+
 // applyClassificationDefaults fills the classification block. Unset backend
 // fields inherit the inference block when both resolve to the same provider,
 // which is the single-endpoint default; a separately chosen provider gets the

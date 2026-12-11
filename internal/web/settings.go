@@ -322,8 +322,11 @@ func (s *Web) fieldViews(saved config.Config) map[string]fieldView {
 }
 
 func providerLabelOr(key, value string) string {
-	if key == keyProvider {
+	switch key {
+	case keyProvider:
 		return providerLabel(value)
+	case keyClassify:
+		return classificationDisplayLabel(value)
 	}
 	return value
 }

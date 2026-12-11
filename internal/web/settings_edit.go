@@ -195,6 +195,8 @@ func shownValue(f *fieldSpec, raw string, c *config.Config) string {
 	switch {
 	case f.Key == keyProvider:
 		text = providerLabel(text)
+	case f.Key == keyClassify:
+		text = classificationDisplayLabel(text)
 	case f.Kind == kBool:
 		text = onOff(text == "true")
 	case f.Kind == kSys:
@@ -214,6 +216,20 @@ func shownValue(f *fieldSpec, raw string, c *config.Config) string {
 		return "Default (" + text + ")"
 	}
 	return text
+}
+
+// classificationDisplayLabel words the tri-state classification visibility
+// control for the review and the field's default line.
+func classificationDisplayLabel(v string) string {
+	switch v {
+	case "hidden":
+		return "Hidden"
+	case "keywords":
+		return "Keywords only"
+	case "both":
+		return "Keywords and assumptions"
+	}
+	return v
 }
 
 func onOff(b bool) string {
