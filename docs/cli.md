@@ -209,6 +209,8 @@ Feeds are an explicit import; no feeds file is read at startup.
   were added and skipped, and any warnings. The same import is on the Sources page (file picker or
   drag and drop).
 - **`export`** writes the current feed set in the same shape, to stdout or `-o FILE`.
+  Credentials embedded in a feed URL are left out; add them back before a re-imported feed must
+  authenticate.
 
 The example list is
 [`docs/examples/feeds.yaml`](https://github.com/DanielBlei/rabbithole/blob/main/docs/examples/feeds.yaml)

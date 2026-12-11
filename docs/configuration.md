@@ -483,8 +483,10 @@ file twice adds nothing the second time. The page shows how many were added and 
 parse error inline.
 
 The **export** button on the Sources page and `rabbithole sources export [-o file]` write the
-current set in the same shape, so you can move it to another install. Nothing reads a feeds file at
-startup. See [cli.md](cli.md#sources).
+current set in the same shape, so you can move it to another install. Credentials embedded in a
+feed URL are left out, so an authenticated feed needs them added back — to the file before import,
+or to the feed in the Sources editor after. Nothing reads a feeds file at startup. See
+[cli.md](cli.md#sources).
 
 An old config whose `ingest.feeds` names a feeds file is honoured only when you import that config
 (see [Upgrading from v0.2.x](#upgrading-from-v02x)).
