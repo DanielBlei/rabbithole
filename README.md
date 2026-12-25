@@ -81,6 +81,17 @@ If `config.yaml` has a `store:` block, it locates the store only for the import;
 Set `RABBITHOLE_DB` (and `RABBITHOLE_DB_PASSWORD` for Postgres), or pass the same `--db` to both
 commands. The deprecated `--config` flag still works for existing setups.
 
+### Container
+
+With Docker, in a folder holding [compose.yaml](compose.yaml):
+
+```bash
+docker compose up -d   # then open http://localhost:8080
+```
+
+SQLite on a volume by default, or Postgres. [docs/deploy.md](docs/deploy.md) covers local models,
+HTTPS on a VM or EC2, Cloud Run, ECS and Kubernetes.
+
 ### From source
 
 ```bash
@@ -128,6 +139,7 @@ and [SECURITY.md](SECURITY.md) before exposing it to anything else.
 ## Documentation
 
 - [docs/quickstart.md](docs/quickstart.md): the same steps with the details filled in
+- [docs/deploy.md](docs/deploy.md): running in a container, on your machine or a server
 - [docs/configuration.md](docs/configuration.md): every setting, the store, secrets, and importing and exporting config
 - [docs/cli.md](docs/cli.md): the `serve`, `ingest`, `config`, `sources`, `store`, `items` and `auth` commands
 - [docs/api.md](docs/api.md): a small read-and-mark JSON API

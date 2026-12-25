@@ -85,7 +85,7 @@ one is worth knowing about because it is a security property as much as a tidy o
 rate limiter is per process, so a second server reaching the same database doubles how many
 passwords an attacker can try at once; sessions live in memory, so each server keeps its own.
 On Postgres the second server is refused at startup by an advisory lock rather than being left
-to interfere; on SQLite nothing enforces it, so it stays a rule you keep. See
+to interfere (with `--store-wait` it waits its turn); on SQLite nothing enforces it, so it stays a rule you keep. See
 [docs/store.md](docs/store.md#one-writer-at-a-time).
 
 ## Untrusted content

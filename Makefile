@@ -120,6 +120,26 @@ eval-smoke: ## Render every report format from the example dataset, model-free
 serve: db-hint build ## Serve the web UI and items API over HTTP (CONFIG optional, ADDR; DEBUG=1 for verbose ingest logging, DEV=1 to serve assets no-cache)
 	./$(BINARY) serve $(DB_FLAG) $(CONFIG_FLAG) --addr $(ADDR) $(DEBUG_FLAG) $(DEV_FLAG)
 
+##@ Container
+
+# These use compose.yaml, which reads .env itself. See docs/deploy.md.
+
+.PHONY: image
+image: ## Build the container image from this checkout
+	RABBITHOLE_VERSION=$(VERSION) docker compose build rabbithole
+
+.PHONY: up
+up: ## Build this checkout and start it in a container (profiles: COMPOSE_PROFILES in .env)
+	RABBITHOLE_VERSION=$(VERSION) docker compose up -d --build
+
+.PHONY: down
+down: ## Stop the containers; the data stays in its volumes
+	docker compose --profile '*' down
+
+.PHONY: logs
+logs: ## Follow the container logs
+	docker compose logs -f rabbithole
+
 ##@ Test
 
 .PHONY: test
@@ -159,6 +179,10 @@ pg-down: ## Stop the throwaway Postgres and drop its data
 test-pg: ## Run the store suite against the throwaway Postgres
 	@./scripts/dev-postgres.sh status >/dev/null || { echo "not running; start it with 'make pg-up'" >&2; exit 1; }
 	@RABBITHOLE_DB= RABBITHOLE_TEST_POSTGRES="$$(./scripts/dev-postgres.sh dsn)" go test -count=1 ./internal/store/...
+
+.PHONY: test-container
+test-container: ## Build the image and smoke-test compose.yaml on SQLite and Postgres (needs docker)
+	./scripts/container-smoke.sh
 
 ##@ Quality
 

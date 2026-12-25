@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -39,6 +41,7 @@ var (
 	serveDev          bool
 	serveNoEnvWrite   bool
 	serveProxies      []string
+	serveStoreWait    time.Duration
 )
 
 var serveCmd = &cobra.Command{
@@ -56,6 +59,8 @@ func init() {
 		"allow plain HTTP on an address other machines can reach, for when a TLS proxy sits in front")
 	serveCmd.Flags().StringSliceVar(&serveProxies, "trusted-proxies", []string{"127.0.0.0/8", "::1/128"},
 		"networks whose X-Forwarded-For and X-Forwarded-Proto are believed; empty trusts none")
+	serveCmd.Flags().DurationVar(&serveStoreWait, "store-wait", 0,
+		"Postgres only: how long to wait, port open and not ready, while another server still holds the store")
 	serveCmd.Flags().BoolVar(&serveDev, "dev", false,
 		"serve the CSS, scripts and fonts no-cache, so an edit shows on the next reload")
 	serveCmd.Flags().BoolVar(&serveNoEnvWrite, "no-env-write", false,
@@ -258,6 +263,34 @@ func serveOn(srv *http.Server, ln net.Listener) error {
 	return srv.Serve(ln)
 }
 
+// frontHandler is what the HTTP server runs: startingHandler until the app is
+// set, then the app.
+type frontHandler struct{ app atomic.Pointer[http.Handler] }
+
+func (f *frontHandler) set(h http.Handler) { f.app.Store(&h) }
+
+func (f *frontHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h := f.app.Load(); h != nil {
+		(*h).ServeHTTP(w, r)
+		return
+	}
+	startingHandler(w, r)
+}
+
+// startingHandler answers while the store is still held by another server: alive,
+// so a platform does not restart the process, but not ready for traffic.
+func startingHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+		_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
+		return
+	}
+	w.Header().Set("Retry-After", "5")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = io.WriteString(w, `{"status":"starting"}`+"\n")
+}
+
 func runServe(cmd *cobra.Command, _ []string) error {
 	ctx := cmd.Context()
 
@@ -273,11 +306,42 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	if serveStoreWait < 0 {
+		return errors.New("--store-wait must not be negative")
+	}
+
+	front := &frontHandler{}
+	httpSrv := newHTTPServer(serveAddr, front, tlsConfig)
+	defer func() { _ = httpSrv.Close() }()
+	errCh := make(chan error, 1)
+	// Bound here rather than in the goroutine, so a taken port fails the command.
+	listen := func() error {
+		ln, err := net.Listen("tcp", serveAddr)
+		if err != nil {
+			return err
+		}
+		go func() {
+			if err := serveOn(httpSrv, ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+				return
+			}
+			errCh <- nil
+		}()
+		return nil
+	}
+	// A platform that replaces a server only once the new one answers would
+	// otherwise wait on us while we wait on the old one's store.
+	if serveStoreWait > 0 {
+		if err := listen(); err != nil {
+			return err
+		}
+	}
+
 	// `serve` is the process that owns the store: it reconciles interrupted ingest
 	// runs at startup and holds the sessions, so two of them reaching the same
 	// database would undo each other. Ask for the single-writer guard, which
 	// Postgres enforces and SQLite has nothing to enforce it with.
-	s, err := openSession(cmd, sessionOpts{exclusive: true})
+	s, err := openSession(cmd, sessionOpts{exclusive: true, storeWait: serveStoreWait})
 	if err != nil {
 		return err
 	}
@@ -341,11 +405,11 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	srv.StoreInfo(s.storeInfo)
 	libLoader := newLibraryLoader(buildVersion(), serveDev)
 	srv.Library(libLoader)
-	httpSrv := newHTTPServer(serveAddr, srv.Routes(), tlsConfig)
-	// Bound here rather than in the goroutine, so a taken port fails the command.
-	ln, err := net.Listen("tcp", serveAddr)
-	if err != nil {
-		return err
+	front.set(srv.Routes())
+	if serveStoreWait == 0 {
+		if err := listen(); err != nil {
+			return err
+		}
 	}
 	startLibrary(libLoader)
 	startIcons(mgr)
@@ -356,15 +420,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	} else if host, _, _ := net.SplitHostPort(serveAddr); !isLoopback(host) {
 		log.Warn().Msg("serving plain HTTP on a reachable address: logins stay private only if a TLS proxy is in front")
 	}
-	errCh := make(chan error, 1)
-	go func() {
-		log.Info().Msg("serving at " + scheme + "://" + browsableAddr(serveAddr))
-		if err := serveOn(httpSrv, ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-			return
-		}
-		errCh <- nil
-	}()
+	log.Info().Msg("serving at " + scheme + "://" + browsableAddr(serveAddr))
 
 	select {
 	case <-ctx.Done():

@@ -80,6 +80,8 @@ against Postgres 17 on every push, in both exec modes the driver offers, so a sp
 engines fails a build rather than waiting for a reviewer to notice. The container is disposable:
 it keeps no volume, and `make pg-down` removes it.
 
+If you change `Dockerfile` or `compose.yaml`, run `make test-container` (needs Docker). CI runs it too.
+
 Fork PRs need a maintainer to approve the workflow run before checks start, so expect the
 checks to sit idle for a bit on your first contribution.
 

@@ -1,0 +1,11 @@
+# Only what `go build` needs goes to the builder: no secrets, no local data.
+*
+!go.mod
+!go.sum
+!main.go
+!cmd
+!internal
+!LICENSE
+**/*_test.go
+**/testdata
+**/.env*
