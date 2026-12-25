@@ -124,6 +124,16 @@ jobs:
           RABBITHOLE_TEST_POSTGRES: "postgres://rabbithole:rabbithole@127.0.0.1:5432/rabbithole?sslmode=disable&default_query_exec_mode=${{ matrix.exec-mode }}"
         run: go test -count=1 ./internal/store/...
 
+  # The image and compose.yaml, started the way a user would.
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Smoke-test the container
+        run: make test-container
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

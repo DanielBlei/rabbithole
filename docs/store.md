@@ -63,6 +63,11 @@ quietly interfering with the first. Three details make the lock worth having:
   must not block each other; only processes reaching the same tables do.
 - It is claimed before any DDL, so only one process is ever creating tables.
 
+A platform that starts the new server before stopping the old one would never get past that
+refusal, so `serve --store-wait 20m` retries the claim instead, with the port open and
+`/readyz` failing until the first server lets go. The two still take turns: nothing is read or
+written before the lock is held. See [deploy.md](deploy.md#cloud-run).
+
 What it is **not** is a lease. If something in front of the database drops that connection later,
 the lock leaves with the session and nothing re-takes it. It guarantees two servers cannot both
 get as far as reconciling ingest runs, which is the damage that matters; keeping that guarantee

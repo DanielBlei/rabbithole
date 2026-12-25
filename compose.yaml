@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 The Rabbit Hole Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Rabbit Hole in a container. The guide is docs/deploy.md.
+#
+#   docker compose up -d      start it, then open http://localhost:8080
+#   docker compose down       stop it; the data stays in its volume
+#
+# Settings come from .env beside this file (see .env.example). For a Postgres next to
+# the app, set COMPOSE_PROFILES=postgres there; a remote one needs only RABBITHOLE_DB.
+#
+# Run one rabbithole per store: never scale this service.
+
+name: rabbithole
+
+services:
+  rabbithole:
+    image: ghcr.io/danielblei/rabbithole:${RABBITHOLE_VERSION:-latest}
+    build:
+      context: .
+      args:
+        VERSION: ${RABBITHOLE_VERSION:-dev}
+    # Behind an HTTPS proxy on this machine, uncomment to trust its X-Forwarded-* headers:
+    # command: [serve, --addr=:8080, --insecure-http, --trusted-proxies=172.16.0.0/12]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      # Plain HTTP, so this machine only. For remote access, see docs/deploy.md.
+      - 127.0.0.1:${RABBITHOLE_PORT:-8080}:8080
+    volumes:
+      - data:/data
+    extra_hosts:
+      # Reaches this machine, e.g. Ollama at http://host.docker.internal:11434.
+      - host.docker.internal:host-gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:17
+    environment:
+      POSTGRES_USER: rabbithole
+      POSTGRES_DB: rabbithole
+      # Postgres refuses to start on an empty password.
+      POSTGRES_PASSWORD: ${RABBITHOLE_DB_PASSWORD:-}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the first start answers on the socket before it is ready.
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=rabbithole, --dbname=rabbithole]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  data:
+  postgres:

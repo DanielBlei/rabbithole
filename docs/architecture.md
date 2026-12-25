@@ -241,7 +241,9 @@ internal/httpgzip     response compression middleware
 internal/eval         eval benchmark and eval audit: datasets, metrics and reports
 internal/claude       Claude CLI scorer, reachable only from eval benchmark
 internal/logger       zerolog setup for --debug/--trace
-scripts/              install.sh (the release installer) and a throwaway Postgres for the store tests
+scripts/              install.sh (the release installer), a throwaway Postgres for the store tests
+                      and the container smoke test
+Dockerfile            the container image; compose.yaml runs it (docs/deploy.md)
 ```
 
 ## Roadmap

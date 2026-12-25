@@ -13,6 +13,8 @@ curl -fsSL https://raw.githubusercontent.com/DanielBlei/rabbithole/main/scripts/
 It verifies the download and installs only the binary, to `~/.local/bin`. See the
 [README](../README.md#release-binary) for the options.
 
+To run it in a container, follow [deploy.md](deploy.md) instead.
+
 From source instead:
 
 ```sh

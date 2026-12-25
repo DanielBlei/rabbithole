@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
@@ -277,11 +278,12 @@ func (s *session) Close() {
 }
 
 type sessionOpts struct {
-	exclusive bool // claim the single-writer guard; only `serve`
-	quiet     bool // log the connection at debug unless the store was just created
-	noImport  bool // use the file's store block but do not import its settings
-	mustExist bool // a SQLite store that is not there is an error, not created
-	optional  bool // a SQLite store that is not there yields the defaults, not a new store
+	exclusive bool          // claim the single-writer guard; only `serve`
+	storeWait time.Duration // how long to wait for another server to give that guard up
+	quiet     bool          // log the connection at debug unless the store was just created
+	noImport  bool          // use the file's store block but do not import its settings
+	mustExist bool          // a SQLite store that is not there is an error, not created
+	optional  bool          // a SQLite store that is not there yields the defaults, not a new store
 }
 
 // openSession is the shared start of every command that uses the store: load the
@@ -358,7 +360,9 @@ func openStore(ctx context.Context, b boot, o sessionOpts) (*store.Store, error)
 		err error
 	)
 	if o.exclusive {
-		db, err = store.OpenExclusive(ctx, sc)
+		db, err = waitForStore(ctx, o.storeWait, storeRetryEvery, func() (*store.Store, error) {
+			return store.OpenExclusive(ctx, sc)
+		})
 	} else {
 		db, err = store.OpenFrom(ctx, sc)
 	}
@@ -376,6 +380,34 @@ func openStore(ctx context.Context, b boot, o sessionOpts) (*store.Store, error)
 	}
 	logStoreConnected(b, label, !existed, o, pg)
 	return db, nil
+}
+
+// storeRetryEvery is the pause between attempts while another server holds the store.
+const storeRetryEvery = 2 * time.Second
+
+// waitForStore calls open until it succeeds, retrying for up to wait while the
+// store is held by another server. Any other error is returned at once.
+func waitForStore(
+	ctx context.Context, wait, every time.Duration, open func() (*store.Store, error),
+) (*store.Store, error) {
+	deadline := time.Now().Add(wait)
+	for first := true; ; first = false {
+		db, err := open()
+		if !errors.Is(err, store.ErrStoreInUse) || wait <= 0 {
+			return db, err
+		}
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("gave up after waiting %s: %w", wait, err)
+		}
+		if first {
+			log.Info().Stringer("wait", wait).Msg("another server holds the store, waiting for it to stop")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(every):
+		}
+	}
 }
 
 // logPostgresConnecting says which database this process is about to dial and
