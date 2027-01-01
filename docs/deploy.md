@@ -8,7 +8,8 @@ platform. Only the settings around it change.
 | Your machine | SQLite volume, or Postgres | [Local](#local) |
 | A VM (EC2, Compute Engine, a VPS) | SQLite volume, or Postgres | [VM or EC2](#vm-or-ec2) |
 | Cloud Run | Postgres only | [Cloud Run](#cloud-run) |
-| ECS Fargate, Kubernetes | Postgres, or a persistent volume | [ECS and Kubernetes](#ecs-and-kubernetes) |
+| ECS Fargate | Postgres only | [ECS and Kubernetes](#ecs-and-kubernetes) |
+| Kubernetes | Postgres, or a persistent volume | [ECS and Kubernetes](#ecs-and-kubernetes) |
 | Lambda | Not supported | [Why not](#lambda) |
 
 **Run exactly one container per store.** Sessions and ingest runs live in the process, so a second
@@ -38,6 +39,7 @@ Without Compose:
 
 ```sh
 docker run -d --name rabbithole -p 127.0.0.1:8080:8080 -v rabbithole:/data \
+  --add-host host.docker.internal:host-gateway \
   ghcr.io/danielblei/rabbithole
 ```
 
@@ -127,7 +129,7 @@ Postgres profile, use `docker compose exec postgres pg_dump -U rabbithole rabbit
 docker compose pull && docker compose up -d
 ```
 
-Set `RABBITHOLE_VERSION` in `.env` to stay on one release. Back up first: an upgrade can change the
+Set `RABBITHOLE_VERSION` in `.env` (for example `v0.4.0`) to stay on one release. Back up first: an upgrade can change the
 database, and an older version may then refuse it.
 
 ## HTTPS and `--insecure-http`
@@ -168,7 +170,8 @@ Use the same `compose.yaml`, and bring your own HTTPS. Leave port 8080 closed to
 
 **Private instead.** Skip the proxy and reach it over
 [Tailscale](https://tailscale.com/kb/1312/serve) with `tailscale serve --bg 8080`, or an SSH tunnel:
-`ssh -L 8080:127.0.0.1:8080 your-vm`. No domain or open port is needed.
+`ssh -L 8080:127.0.0.1:8080 your-vm`. No domain or open port is needed. `tailscale serve` is an
+HTTPS proxy, so do step 3 for it; the SSH tunnel does not need it.
 
 The data is in a Docker volume on the VM's disk, so include that disk in your snapshots.
 

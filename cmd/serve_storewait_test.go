@@ -57,6 +57,17 @@ func TestWaitForStore(t *testing.T) {
 	}
 }
 
+func TestWaitForStoreEndsAtTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	_, err := waitForStore(ctx, 20*time.Millisecond, time.Hour, func() (*store.Store, error) {
+		return nil, store.ErrStoreInUse
+	})
+	if !errors.Is(err, store.ErrStoreInUse) {
+		t.Fatalf("err = %v, want ErrStoreInUse", err)
+	}
+}
+
 func TestWaitForStoreStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	_, err := waitForStore(ctx, time.Hour, time.Hour, func() (*store.Store, error) {
@@ -77,6 +88,11 @@ func TestFrontHandlerWaitsForTheApp(t *testing.T) {
 	}
 	if got := get("/healthz").Code; got != http.StatusOK {
 		t.Errorf("/healthz while starting = %d, want 200", got)
+	}
+	head := httptest.NewRecorder()
+	front.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/healthz", nil))
+	if head.Code != http.StatusOK {
+		t.Errorf("HEAD /healthz while starting = %d, want 200", head.Code)
 	}
 	for _, path := range []string{"/", "/login", "/readyz", "/api/items"} {
 		rec := get(path)

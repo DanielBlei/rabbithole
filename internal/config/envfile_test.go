@@ -270,6 +270,21 @@ func TestEnvFileLoadedCount(t *testing.T) {
 	}
 }
 
+func TestLoadEnvFileEmptyVariable(t *testing.T) {
+	const key, other = "RABBITHOLE_EMPTYLOAD_API_KEY", "RABBITHOLE_EMPTYLOAD_DB"
+	t.Setenv(key, "")
+	t.Setenv(other, "")
+	if _, err := LoadEnvFile(writeEnv(t, key+"=saved\n"+other+"=fromfile\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv(key); got != "saved" {
+		t.Errorf("empty API key = %q, want the file's value", got)
+	}
+	if got := os.Getenv(other); got != "" {
+		t.Errorf("empty variable = %q, want it left empty", got)
+	}
+}
+
 func TestEnvFileSetOverwritesEmptyVariable(t *testing.T) {
 	const name = "RABBITHOLE_EMPTYSET_API_KEY"
 	t.Setenv(name, "")

@@ -405,7 +405,7 @@ func waitForStore(
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(every):
+		case <-time.After(min(every, time.Until(deadline))):
 		}
 	}
 }

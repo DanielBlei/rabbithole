@@ -9,6 +9,8 @@
 # never reads the checkout's .env or touches a stack started with `make up`.
 
 set -euo pipefail
+# The shell wins over $WORK/.env when compose fills in compose.yaml.
+unset RABBITHOLE_DB RABBITHOLE_DB_PASSWORD RABBITHOLE_PORT RABBITHOLE_VERSION COMPOSE_PROFILES
 
 cd "$(dirname "$0")/.."
 PORT="${SMOKE_PORT:-18080}"
@@ -46,6 +48,11 @@ run() {
 	compose up --detach --no-build
 	ready
 	compose run --rm -T rabbithole auth status | grep --quiet 'login: on, user smoke'
+	# /data survives too, so ask Postgres itself that the login went there.
+	if [ "$1" = postgres ]; then
+		compose exec -T postgres psql -U rabbithole -d rabbithole -tAc 'SELECT username FROM auth' |
+			grep --quiet --line-regexp smoke
+	fi
 	compose --profile '*' down --volumes
 	echo "==> $1 ok"
 }
