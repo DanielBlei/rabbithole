@@ -4,9 +4,11 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -742,5 +744,40 @@ func TestSessionCookieIsSecureBehindTLS(t *testing.T) {
 	direct.login("alice", "correct horse")
 	if direct.cookie == nil || direct.cookie.Secure {
 		t.Fatalf("cookie from an untrusted peer = %+v, want not Secure", direct.cookie)
+	}
+}
+
+func TestAuthScreensBoundTheRequestBody(t *testing.T) {
+	big := strings.Repeat("a", 1<<20)
+	urlencoded := url.Values{"username": {"alice"}, "password": {big}}.Encode()
+	var multi bytes.Buffer
+	mw := multipart.NewWriter(&multi)
+	if err := mw.WriteField("password", big); err != nil {
+		t.Fatalf("WriteField: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	for _, page := range []struct {
+		path string
+		web  func(*testing.T) *Web
+	}{
+		{"/login", gatedWeb},
+		{"/setup", newTestWeb},
+	} {
+		for _, body := range []struct{ name, contentType, data string }{
+			{"urlencoded", "application/x-www-form-urlencoded", urlencoded},
+			{"multipart", mw.FormDataContentType(), multi.String()},
+		} {
+			t.Run(page.path+" "+body.name, func(t *testing.T) {
+				w := page.web(t)
+				req := httptest.NewRequest(http.MethodPost, page.path, strings.NewReader(body.data))
+				req.Header.Set("Content-Type", body.contentType)
+				rec := httptest.NewRecorder()
+				w.Gate(w.Routes()).ServeHTTP(rec, req)
+				wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+			})
+		}
 	}
 }

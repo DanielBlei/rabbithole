@@ -625,6 +625,32 @@ func (s *Web) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// gateFormLimit bounds the login and setup bodies, which anyone who can reach
+// the server may post: a few short fields, with room for a long password.
+const gateFormLimit = 32 << 10
+
+// parseGateForm reads an auth screen's form within gateFormLimit, answering the
+// request itself when it can't. Both encodings are parsed here because
+// PostFormValue drops parse errors and would read a multipart body on its own,
+// without a total limit.
+func parseGateForm(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, gateFormLimit)
+	err := r.ParseForm()
+	if err == nil {
+		if err = r.ParseMultipartForm(gateFormLimit); errors.Is(err, http.ErrNotMultipart) {
+			err = nil
+		}
+	}
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+	case err != nil:
+		http.Error(w, "bad form", http.StatusBadRequest)
+	}
+	return err == nil
+}
+
 // handleLogin checks a login. Only the client's address and the outcome are
 // logged: never the username, which is where a password gets typed by mistake.
 func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -638,6 +664,9 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.Mode == store.AuthInitial {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	if !parseGateForm(w, r) {
 		return
 	}
 	client := s.clientAddr(r)
@@ -734,6 +763,9 @@ func (s *Web) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.Mode == store.AuthEnabled {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if !parseGateForm(w, r) {
 		return
 	}
 	ctx := r.Context()
