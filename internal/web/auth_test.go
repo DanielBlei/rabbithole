@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -856,6 +857,34 @@ func TestUntrustedForwardingHeaderWarnsOnce(t *testing.T) {
 	}
 	warned("172.18.0.1:5000", "203.0.113.5")
 	if n := warned("172.18.0.1:5000", "203.0.113.6"); n != 1 {
-		t.Fatalf("warnings = %d, want 1", n)
+		t.Fatalf("one peer warned %d times, want 1", n)
+	}
+	// A second address still gets its line, up to the cap.
+	if n := warned("172.18.0.2:5000", "203.0.113.5"); n != 2 {
+		t.Fatalf("warnings = %d, want 2", n)
+	}
+	for i := 3; i < 20; i++ {
+		warned(fmt.Sprintf("172.18.0.%d:5000", i), "203.0.113.5")
+	}
+	if n := warned("172.18.0.99:5000", "203.0.113.5"); n != maxProxyWarnings {
+		t.Fatalf("warnings = %d, want %d", n, maxProxyWarnings)
+	}
+}
+
+func TestOversizedSavesClearNothing(t *testing.T) {
+	w := newTestWeb(t)
+	big := strings.Repeat("a", editFormLimit+1)
+	for path, field := range map[string]string{"/items/1/note": "note", "/todos/1/tags": "tags"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{field: {big}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		w.Routes().ServeHTTP(rec, req)
+		wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+	}
+}
+
+func TestALongReturnAddressIsDropped(t *testing.T) {
+	if got := safeNext("/?q=" + strings.Repeat("a", maxNextPath)); got != "/" {
+		t.Fatalf("safeNext kept a %d byte address", len(got))
 	}
 }

@@ -144,7 +144,9 @@ func (s *Server) Routes() http.Handler {
 	return httplog.Middleware(s.log)(httpgzip.Middleware(protected))
 }
 
-// maxRequestBody fits the largest form the app accepts, a bulk item action.
+// maxRequestBody fits the largest form the app accepts, a bulk item action. It
+// also replaces net/http's 10 MiB cap on urlencoded forms, which does not apply
+// to a body that is already limited.
 const maxRequestBody = 16 << 20
 
 // loopbackAddr reports whether a listen address binds only the loopback

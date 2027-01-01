@@ -174,14 +174,14 @@ type Web struct {
 	feed     feedCache
 	undo     undoLog // recent Manage changes their Undo toast can reverse
 
-	sessions *sessionStore // logged-in browsers, in memory: a restart logs everyone out
-	imports  *importPlanStore
-	limiter  *loginLimiter
-	hashing  chan struct{}  // password-hash slots, hashSlots wide
-	trusted  []netip.Prefix // proxies whose forwarding headers are believed
-	// proxyWarned keeps the untrusted-proxy warning to one line per process.
-	proxyWarned sync.Once
-	dev         bool // serve assets no-cache, for editing them live
+	sessions    *sessionStore // logged-in browsers, in memory: a restart logs everyone out
+	imports     *importPlanStore
+	limiter     *loginLimiter
+	hashing     chan struct{}  // password-hash slots, hashSlots wide
+	trusted     []netip.Prefix // proxies whose forwarding headers are believed
+	proxyMu     sync.Mutex
+	proxyWarned map[netip.Addr]bool // peers already given the untrusted-proxy warning
+	dev         bool                // serve assets no-cache, for editing them live
 
 	managedBy string // the --config file, "" without one
 
@@ -1230,12 +1230,19 @@ func httpStoreError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusInternalServerError)
 }
 
+// editFormLimit bounds the saves where an empty value clears what is stored, so
+// an oversized one must be refused, not read as empty.
+const editFormLimit = 1 << 20
+
 // handleNote persists a user note for one item, then renders that item's row
 // fragment back so htmx can swap it in place. The fragment comes back in view
 // mode showing the just-saved note, so a later click on the note tab pulls the
 // user's own text from the store rather than the placeholder.
 func (s *Web) handleNote(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !parseBoundedForm(w, r, editFormLimit) {
+		return
+	}
 	note := r.FormValue("note")
 
 	if err := s.db.UpdateUserStateByID(r.Context(), id, store.UserPatch{UserNote: &note}); err != nil {

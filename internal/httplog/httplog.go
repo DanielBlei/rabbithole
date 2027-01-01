@@ -62,8 +62,8 @@ func Middleware(logger zerolog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rec, r.WithContext(ctx))
 
 			reqLog.WithLevel(levelFor(rec.status, st.quiet.Load())).
-				Str("method", r.Method).
-				Str("path", clip(r.URL.Path)).
+				Str("method", clip(r.Method, maxLoggedMethod)).
+				Str("path", clip(r.URL.Path, maxLoggedPath)).
 				Int("status", rec.status).
 				Int64("bytes", rec.bytes).
 				Float64("dur_ms", durMS(time.Since(start))).
@@ -72,14 +72,17 @@ func Middleware(logger zerolog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// maxLoggedPath keeps a made-up URL from filling the log.
-const maxLoggedPath = 256
+// A client picks both, so each is cut to keep one request from filling the log.
+const (
+	maxLoggedPath   = 256
+	maxLoggedMethod = 16
+)
 
-func clip(path string) string {
-	if len(path) <= maxLoggedPath {
-		return path
+func clip(s string, limit int) string {
+	if len(s) <= limit {
+		return s
 	}
-	return path[:maxLoggedPath] + "..."
+	return s[:limit] + "..."
 }
 
 // durMS reports d in milliseconds to one decimal. Anything finer is noise in an

@@ -322,19 +322,32 @@ func (s *Web) clientAddr(r *http.Request) string {
 	return client.String()
 }
 
-// warnUntrustedProxy says so, once, when forwarding headers arrive from a peer
-// that is not trusted. Behind an unlisted proxy every client has its address,
-// so a few bad logins by anyone lock everyone out. Any client can send the
-// header, so the line does not claim there is a proxy.
+// maxProxyWarnings is how many distinct addresses get the untrusted-proxy
+// warning. More than one, so a client sending the header can't use up the line a
+// real proxy needs.
+const maxProxyWarnings = 5
+
+// warnUntrustedProxy says so, once per address, when forwarding headers arrive
+// from a peer that is not trusted. Behind an unlisted proxy every client has its
+// address, so a few bad logins by anyone lock everyone out. Any client can send
+// the header, so the line asks the operator to check before trusting it.
 func (s *Web) warnUntrustedProxy(r *http.Request) {
 	peer, ok := peerAddr(r)
 	if !ok || s.trusts(peer) || r.Header.Get("X-Forwarded-For") == "" {
 		return
 	}
-	s.proxyWarned.Do(func() {
-		log.Warn().Str("peer", peer.String()).
-			Msg("ignoring X-Forwarded-For from an untrusted address; if that is your proxy, add it to --trusted-proxies, or all clients share one login lockout")
-	})
+	s.proxyMu.Lock()
+	defer s.proxyMu.Unlock()
+	if s.proxyWarned[peer] || len(s.proxyWarned) >= maxProxyWarnings {
+		return
+	}
+	if s.proxyWarned == nil {
+		s.proxyWarned = map[netip.Addr]bool{}
+	}
+	s.proxyWarned[peer] = true
+	log.Warn().Str("peer", peer.String()).
+		Msg("ignoring X-Forwarded-For from an untrusted address. Only if you know it is your proxy, " +
+			"add it to --trusted-proxies, or all its clients share one login lockout")
 }
 
 // isHTTPS reports whether the browser reached us over TLS: directly, or
@@ -511,10 +524,15 @@ func nextQuery(target string) string {
 	return "?next=" + url.QueryEscape(target)
 }
 
+// maxNextPath bounds the return address, which the login form posts back and so
+// counts against gateFormLimit.
+const maxNextPath = 4 << 10
+
 // safeNext keeps a post-login redirect on this site: a path, never a URL with
 // a host of its own, and never back to the auth screens.
 func safeNext(target string) string {
-	if target == "" || target[0] != '/' || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
+	if target == "" || len(target) > maxNextPath || target[0] != '/' || strings.HasPrefix(target, "//") ||
+		strings.HasPrefix(target, "/\\") {
 		return "/"
 	}
 	u, err := url.Parse(target)
@@ -645,15 +663,15 @@ func (s *Web) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 // the server may post: a few short fields, with room for a long password.
 const gateFormLimit = 32 << 10
 
-// parseGateForm reads an auth screen's form within gateFormLimit, answering the
-// request itself when it can't. Both encodings are parsed here because
-// PostFormValue drops parse errors and would read a multipart body on its own,
-// without a total limit.
-func parseGateForm(w http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, gateFormLimit)
+// parseBoundedForm reads a form within limit, answering the request itself when
+// it can't. Both encodings are parsed here because FormValue and PostFormValue
+// drop parse errors, which reads an oversized form as an empty one, and would
+// parse a multipart body on their own without a total limit.
+func parseBoundedForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	err := r.ParseForm()
 	if err == nil {
-		if err = r.ParseMultipartForm(gateFormLimit); errors.Is(err, http.ErrNotMultipart) {
+		if err = r.ParseMultipartForm(limit); errors.Is(err, http.ErrNotMultipart) {
 			err = nil
 		}
 	}
@@ -691,7 +709,7 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
-	if !parseGateForm(w, r) {
+	if !parseBoundedForm(w, r, gateFormLimit) {
 		return
 	}
 	s.warnUntrustedProxy(r)
@@ -796,7 +814,7 @@ func (s *Web) handleSetup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if !parseGateForm(w, r) {
+	if !parseBoundedForm(w, r, gateFormLimit) {
 		return
 	}
 	ctx := r.Context()

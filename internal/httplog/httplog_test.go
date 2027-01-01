@@ -208,10 +208,20 @@ func TestRequestIDsAreDistinct(t *testing.T) {
 }
 
 func TestClipBoundsTheLoggedPath(t *testing.T) {
-	if got := clip("/feed"); got != "/feed" {
+	if got := clip("/feed", maxLoggedPath); got != "/feed" {
 		t.Fatalf("clip = %q", got)
 	}
-	if got := clip("/" + strings.Repeat("a", 1<<16)); len(got) != maxLoggedPath+3 {
+	if got := clip("/"+strings.Repeat("a", 1<<16), maxLoggedPath); len(got) != maxLoggedPath+3 {
 		t.Fatalf("len = %d, want %d", len(got), maxLoggedPath+3)
+	}
+}
+
+func TestAccessLogClipsTheMethod(t *testing.T) {
+	var buf bytes.Buffer
+	h := Middleware(zerolog.New(&buf))(http.NotFoundHandler())
+	long := strings.Repeat("M", 1<<16)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(long, "/", nil))
+	if strings.Contains(buf.String(), long[:maxLoggedMethod+1]) {
+		t.Fatal("the log holds the whole method")
 	}
 }
