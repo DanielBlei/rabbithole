@@ -65,6 +65,8 @@ func LoadEnvFile(path string) (*EnvFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read env file %s: %w", abs, err)
 	}
+	// The last entry for a name wins, as it does for the line Set rewrites.
+	entries := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		key, value, ok := parseEnvLine(line)
 		if !ok {
@@ -74,6 +76,9 @@ func LoadEnvFile(path string) (*EnvFile, error) {
 			e.Skipped++
 			continue
 		}
+		entries[key] = value
+	}
+	for key, value := range entries {
 		if value == "" {
 			continue
 		}

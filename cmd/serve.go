@@ -41,6 +41,7 @@ var (
 	serveDev          bool
 	serveNoEnvWrite   bool
 	serveProxies      []string
+	serveAllowedHosts []string
 	serveStoreWait    time.Duration
 )
 
@@ -59,6 +60,8 @@ func init() {
 		"allow plain HTTP on an address other machines can reach, for when a TLS proxy sits in front")
 	serveCmd.Flags().StringSliceVar(&serveProxies, "trusted-proxies", []string{"127.0.0.0/8", "::1/128"},
 		"networks whose X-Forwarded-For and X-Forwarded-Proto are believed; empty trusts none")
+	serveCmd.Flags().StringSliceVar(&serveAllowedHosts, "allowed-hosts", nil,
+		"host names requests may use besides localhost; naming any refuses all others")
 	serveCmd.Flags().DurationVar(&serveStoreWait, "store-wait", 0,
 		"Postgres only: how long to wait, port open and not ready, while another server still holds the store")
 	serveCmd.Flags().BoolVar(&serveDev, "dev", false,
@@ -399,6 +402,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	srv := server.New(db, src, serveAddr, mgr, log)
 	srv.FeedClient = feedClient
 	srv.TrustProxies(proxies)
+	srv.AllowHosts(serveAllowedHosts)
 	srv.Dev(serveDev)
 	srv.ManagedBy(configPath)
 	srv.EnvFile(s.env, serveNoEnvWrite)

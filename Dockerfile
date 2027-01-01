@@ -24,4 +24,5 @@ EXPOSE 8080
 ENTRYPOINT ["/rabbithole"]
 # Serves plain HTTP: HTTPS is the job of whatever runs in front of the container.
 # serve requires --insecure-http to listen on all interfaces without a certificate.
-CMD ["serve", "--addr", ":8080", "--insecure-http"]
+# It answers only to localhost: name any other host with --allowed-hosts.
+CMD ["serve", "--addr", ":8080", "--insecure-http", "--allowed-hosts", "localhost"]

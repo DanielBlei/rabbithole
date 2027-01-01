@@ -37,6 +37,8 @@ ideas, and the feed set, which the Sources page can add to, retune and delete. S
   each address gets one attempt at a time and at most four passwords are checked at once.
 - **Forwarding headers are believed only from `--trusted-proxies`** (loopback by default), so
   a client cannot pose as another to dodge the lockout, or as HTTPS.
+- **A loopback listener and the container answer only to known host names** (`--allowed-hosts`),
+  against DNS rebinding.
 - **Cross-origin requests that change state are refused** (Go's `http.CrossOriginProtection`),
   in place of per-form CSRF tokens.
 - **Only a shell on the machine can switch a login off**, or reset a forgotten one:

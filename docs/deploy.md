@@ -142,6 +142,16 @@ listen on more than `127.0.0.1` to be reached at all.
 Compose publishes the port to your own machine only, so nothing crosses a network unencrypted. Do
 not publish it wider (`-p 8080:8080`) without HTTPS in front.
 
+## Allowed hosts
+
+The image and `compose.yaml` answer only to `localhost` and `127.0.0.1`, so another website cannot
+reach the app through your browser by pointing its own name at your machine. To use another name,
+set `RABBITHOLE_ALLOWED_HOSTS` in `.env` (Compose) or pass `--allowed-hosts` to `serve`. Any other
+name gets `403 Host not allowed`. The health checks answer to any name.
+
+If you replace the image's arguments, as the managed platforms below do, the check is off unless
+you pass `--allowed-hosts` yourself.
+
 ## VM or EC2
 
 Use the same `compose.yaml`, and bring your own HTTPS. Leave port 8080 closed to the internet.
@@ -161,9 +171,11 @@ Use the same `compose.yaml`, and bring your own HTTPS. Leave port 8080 closed to
    }
    ```
 
-3. Tell the app to trust that proxy: uncomment the `command:` line in `compose.yaml`. It fits a
-   proxy on the same machine; for one elsewhere, put its address there. If your Docker networks are
-   not in `172.16.0.0/12`, use the subnet `docker network inspect rabbithole_default` shows.
+3. Tell the app its name and to trust that proxy. Set `RABBITHOLE_ALLOWED_HOSTS=YOUR-DOMAIN` in
+   `.env`, and add `- --trusted-proxies=172.16.0.0/12` under `command:` in `compose.yaml`. That
+   range fits a proxy on the same machine; for one elsewhere, put its address there. If your Docker
+   networks are not in `172.16.0.0/12`, use the subnet
+   `docker network inspect rabbithole_default` shows.
 
 4. Run `docker compose up -d`, log in, and check in the browser's developer tools that the
    `rh_session` cookie is marked `Secure`.
@@ -171,7 +183,7 @@ Use the same `compose.yaml`, and bring your own HTTPS. Leave port 8080 closed to
 **Private instead.** Skip the proxy and reach it over
 [Tailscale](https://tailscale.com/kb/1312/serve) with `tailscale serve --bg 8080`, or an SSH tunnel:
 `ssh -L 8080:127.0.0.1:8080 your-vm`. No domain or open port is needed. `tailscale serve` is an
-HTTPS proxy, so do step 3 for it; the SSH tunnel does not need it.
+HTTPS proxy, so do step 3 for it, with your `ts.net` name; the SSH tunnel does not need it.
 
 The data is in a Docker volume on the VM's disk, so include that disk in your snapshots.
 

@@ -327,3 +327,18 @@ func TestEnvFileSourceAndSetConcurrent(t *testing.T) {
 		t.Errorf("source = %q", got)
 	}
 }
+
+func TestLoadEnvFileLastDuplicateWins(t *testing.T) {
+	const name = "RABBITHOLE_DUPLICATE_API_KEY"
+	t.Setenv(name, "")
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte(name+"=old\n"+name+"=new\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if _, err := LoadEnvFile(path); err != nil {
+		t.Fatalf("LoadEnvFile: %v", err)
+	}
+	if got := os.Getenv(name); got != "new" {
+		t.Fatalf("%s = %q, want new", name, got)
+	}
+}
