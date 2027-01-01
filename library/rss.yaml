@@ -440,11 +440,10 @@ groups:
         description: Container tooling and Docker product updates.
         labels: [Infra, Developer Tools]
 
-      - name: platformengineering.org
-        url: https://platformengineering.org/blog/rss.xml
-        description: Articles on internal developer platforms and their practice.
+      - name: Platform Weekly
+        url: https://platformweekly.com/feed
+        description: Weekly newsletter on platform engineering and developer experience.
         labels: [Infra, Community]
-        max_items: 25
 
       - name: The New Stack
         url: https://thenewstack.io/feed/
