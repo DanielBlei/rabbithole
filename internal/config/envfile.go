@@ -30,7 +30,8 @@ const (
 var envWriteMu sync.Mutex
 
 // EnvFile is a loaded .env file. Only RABBITHOLE_* keys are read, and only
-// into variables the process environment did not already set.
+// into variables the process environment did not already set (an empty API key
+// counts as not set).
 type EnvFile struct {
 	// Path is the absolute path of the file, whether or not it exists.
 	Path string
@@ -43,7 +44,8 @@ type EnvFile struct {
 }
 
 // LoadEnvFile reads path and sets each RABBITHOLE_* variable the environment
-// does not already define. A missing file is an empty EnvFile.
+// does not already define, or defines as an empty API key. A missing file is an
+// empty EnvFile.
 //
 // Value rules: a line is KEY=VALUE with an optional leading `export `; blank
 // lines and lines starting with # are ignored. The value is everything after the
@@ -75,7 +77,9 @@ func LoadEnvFile(path string) (*EnvFile, error) {
 		if value == "" {
 			continue
 		}
-		if _, set := os.LookupEnv(key); set {
+		// Set and Source read an empty API key as unset. Any other empty
+		// variable is an override, such as RABBITHOLE_DB= to ignore the file.
+		if v, set := os.LookupEnv(key); set && (v != "" || !allowedName(key)) {
 			continue
 		}
 		if err := os.Setenv(key, value); err != nil {

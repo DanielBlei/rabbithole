@@ -27,6 +27,8 @@ services:
         required: false
     environment:
       TZ: ${TZ:-UTC}
+      # Read from the shell or .env, the same value the postgres service gets.
+      RABBITHOLE_DB_PASSWORD:
     ports:
       # Plain HTTP, so this machine only. For remote access, see docs/deploy.md.
       - 127.0.0.1:${RABBITHOLE_PORT:-8080}:8080
