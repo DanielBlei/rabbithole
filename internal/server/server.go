@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -46,6 +47,7 @@ type Server struct {
 	noEnvWrite bool            // set by EnvFile: refuse pasted keys
 	storeInfo  *web.StoreInfo  // set by StoreInfo: what boot knew about the store
 	library    *library.Loader // set by Library: the source library the Sources page browses
+	allowed    []string        // set by AllowHosts: Host names accepted beyond loopback
 	// FeedClient is the guarded client the Add form's find and preview fetch
 	// through; nil uses a default one.
 	FeedClient *http.Client
@@ -65,6 +67,16 @@ func New(
 // believes, in place of its loopback default. Empty trusts none.
 func (s *Server) TrustProxies(nets []netip.Prefix) {
 	s.proxies, s.proxiesSet = nets, true
+}
+
+// AllowHosts names the hosts requests may be addressed to, beyond the loopback
+// ones. Naming any turns the Host check on for a listener on every interface.
+func (s *Server) AllowHosts(hosts []string) {
+	for _, h := range hosts {
+		if h = hostName(h); h != "" {
+			s.allowed = append(s.allowed, h)
+		}
+	}
 }
 
 // ManagedBy names the --config file, shown on the settings page.
@@ -118,11 +130,11 @@ func (s *Server) Routes() http.Handler {
 	// page makes on a logged-in browser's behalf; SameSite=Lax on the session
 	// cookie is the second line.
 	protected := http.NewCrossOriginProtection().Handler(root)
-	// A loopback listener also answers only to loopback names: a page on
-	// another domain that rebinds its DNS to 127.0.0.1 would otherwise read the
-	// app as same-origin.
-	if loopbackAddr(s.addr) {
-		protected = loopbackHostOnly(protected)
+	// A loopback listener, or one given allowed hosts, answers only to those
+	// names: a page on another domain that rebinds its DNS to this machine
+	// would otherwise read the app as same-origin.
+	if loopbackAddr(s.addr) || len(s.allowed) > 0 {
+		protected = knownHostOnly(s.allowed, protected)
 	}
 	// Compression sits inside the access log, so the bytes a request reports
 	// are the bytes that went on the wire rather than the ones a handler wrote.
@@ -148,17 +160,26 @@ func loopbackName(host string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// loopbackHostOnly refuses a request whose Host header names anything but a
-// loopback host. A missing Host (HTTP/1.0) passes.
-func loopbackHostOnly(next http.Handler) http.Handler {
+// hostName reduces a Host header or an allowed entry to a comparable name: no
+// port, no brackets, no trailing dot, lower case.
+func hostName(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+}
+
+// knownHostOnly refuses a request whose Host header names neither a loopback
+// host nor an allowed one. A missing Host (HTTP/1.0) passes, and so do the
+// health checks, which load balancers send to a bare address.
+func knownHostOnly(allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		host = strings.Trim(host, "[]")
-		if host != "" && !loopbackName(host) {
-			http.Error(w, "Host not allowed. Use localhost or 127.0.0.1.", http.StatusForbidden)
+		host := hostName(r.Host)
+		probe := r.URL.Path == "/healthz" || r.URL.Path == "/readyz"
+		if host != "" && !probe && !loopbackName(host) && !slices.Contains(allowed, host) {
+			http.Error(w, "Host not allowed. Use localhost, or add this name with --allowed-hosts.",
+				http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)

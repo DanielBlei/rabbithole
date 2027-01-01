@@ -20,8 +20,13 @@ services:
       context: .
       args:
         VERSION: ${RABBITHOLE_VERSION:-dev}
-    # Behind an HTTPS proxy on this machine, uncomment to trust its X-Forwarded-* headers:
-    # command: [serve, --addr=:8080, --insecure-http, --trusted-proxies=172.16.0.0/12]
+    # Answers to localhost and the names in RABBITHOLE_ALLOWED_HOSTS. Behind an HTTPS proxy on
+    # this machine, add --trusted-proxies=172.16.0.0/12 to trust its X-Forwarded-* headers.
+    command:
+      - serve
+      - --addr=:8080
+      - --insecure-http
+      - --allowed-hosts=localhost,${RABBITHOLE_ALLOWED_HOSTS:-}
     env_file:
       - path: .env
         required: false
@@ -45,7 +50,14 @@ services:
     stop_grace_period: 30s
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=128m
+    mem_limit: 1g
+    pids_limit: 256
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -67,6 +79,7 @@ services:
       timeout: 5s
       retries: 20
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   data:

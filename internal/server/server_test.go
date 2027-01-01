@@ -286,11 +286,16 @@ func TestLoopbackListenerChecksHost(t *testing.T) {
 	for _, tt := range tests {
 		srv, _ := newTestServer(t)
 		srv.addr = tt.addr
-		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
 		req.Host = tt.host
 		rec := httptest.NewRecorder()
 		srv.Routes().ServeHTTP(rec, req)
-		if rec.Code != tt.want {
+		// A fresh install redirects the login page to setup: let through.
+		got := rec.Code
+		if got == http.StatusSeeOther {
+			got = http.StatusOK
+		}
+		if got != tt.want {
 			t.Errorf("listen %q, Host %q = %d, want %d", tt.addr, tt.host, rec.Code, tt.want)
 		}
 	}
@@ -334,6 +339,40 @@ func TestLoginKeepsSecretsOutOfLogs(t *testing.T) {
 	for _, secret := range []string{"canary", token} {
 		if strings.Contains(logged, secret) {
 			t.Errorf("logs contain %q:\n%s", secret, logged)
+		}
+	}
+}
+
+func TestAllowedHosts(t *testing.T) {
+	tests := []struct {
+		path, host string
+		want       int
+	}{
+		{"/login", "localhost:8080", http.StatusOK},
+		{"/login", "127.0.0.1:8080", http.StatusOK},
+		{"/login", "reader.example", http.StatusOK},
+		{"/login", "Reader.Example.:443", http.StatusOK},
+		{"/login", "other.example", http.StatusForbidden},
+		{"/login", "10.0.0.5:8080", http.StatusForbidden},
+		{"/healthz", "10.0.0.5:8080", http.StatusOK},
+		{"/readyz", "10.0.0.5:8080", http.StatusOK},
+	}
+	for _, tt := range tests {
+		srv, _ := newTestServer(t)
+		srv.addr = ":8080"
+		// An empty entry is what compose passes when no name is set.
+		srv.AllowHosts([]string{"localhost", "", "reader.example"})
+		req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+		req.Host = tt.host
+		rec := httptest.NewRecorder()
+		srv.Routes().ServeHTTP(rec, req)
+		// A fresh install redirects the login page to setup: let through.
+		got := rec.Code
+		if got == http.StatusSeeOther {
+			got = http.StatusOK
+		}
+		if got != tt.want {
+			t.Errorf("%s Host %q = %d, want %d", tt.path, tt.host, rec.Code, tt.want)
 		}
 	}
 }

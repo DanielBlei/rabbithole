@@ -133,7 +133,7 @@ one tag. Aliases are curated only: nothing infers them, and a label may not alia
 
 ```
 rabbithole serve [--addr ADDR] [--tls-cert FILE --tls-key FILE] [--insecure-http]
-                 [--trusted-proxies NETS] [--store-wait DURATION] [--no-env-write] [--dev]
+                 [--trusted-proxies NETS] [--allowed-hosts NAMES] [--store-wait DURATION] [--no-env-write] [--dev]
 ```
 
 Serves the web UI and the JSON API (see [docs/api.md](api.md)), both behind the login
@@ -147,6 +147,7 @@ to finish.
 | `--tls-cert`, `--tls-key` | Serve HTTPS with this PEM certificate and key; give both or neither |
 | `--insecure-http` | Allow plain HTTP on an address other than loopback, for a TLS proxy on another host |
 | `--trusted-proxies` | Comma-separated networks or addresses whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed; default `127.0.0.0/8,::1/128`, empty trusts none |
+| `--allowed-hosts` | Comma-separated host names accepted besides `localhost` and loopback addresses; naming any refuses all others. A loopback listener always checks |
 | `--store-wait` | Postgres only: how long to wait, e.g. `20m`, while another server still holds the store. The port is open meanwhile: `/healthz` answers `200` and everything else `503`. Default `0`, which fails at once |
 | `--no-env-write` | Settings never writes a key to `.env`: the paste mode is disabled with the reason beside it, and the endpoint refuses |
 | `--dev` | Serve the CSS, scripts and fonts `no-cache`, so an edit shows on the next reload instead of up to 5 minutes later, and read the Library from `./library` when it exists and `RABBITHOLE_LIBRARY_URL` is unset. For working on them; `DEV=1 make serve` passes it |
