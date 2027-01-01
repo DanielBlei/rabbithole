@@ -322,6 +322,21 @@ func (s *Web) clientAddr(r *http.Request) string {
 	return client.String()
 }
 
+// warnUntrustedProxy says so, once, when forwarding headers arrive from a peer
+// that is not trusted. Behind an unlisted proxy every client has its address,
+// so a few bad logins by anyone lock everyone out. Any client can send the
+// header, so the line does not claim there is a proxy.
+func (s *Web) warnUntrustedProxy(r *http.Request) {
+	peer, ok := peerAddr(r)
+	if !ok || s.trusts(peer) || r.Header.Get("X-Forwarded-For") == "" {
+		return
+	}
+	s.proxyWarned.Do(func() {
+		log.Warn().Str("peer", peer.String()).
+			Msg("ignoring X-Forwarded-For from an untrusted address; if that is your proxy, add it to --trusted-proxies, or all clients share one login lockout")
+	})
+}
+
 // isHTTPS reports whether the browser reached us over TLS: directly, or
 // through a trusted proxy that says it terminated TLS.
 func (s *Web) isHTTPS(r *http.Request) bool {
@@ -679,6 +694,7 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !parseGateForm(w, r) {
 		return
 	}
+	s.warnUntrustedProxy(r)
 	client := s.clientAddr(r)
 	key := limitKey(client)
 	data := gateData{

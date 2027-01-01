@@ -18,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+
 	"github.com/DanielBlei/rabbithole/internal/config"
 	"github.com/DanielBlei/rabbithole/internal/store"
 )
@@ -825,5 +828,34 @@ func TestLoginDoesNotEchoAnOversizedUsername(t *testing.T) {
 	wantStatus(t, rec, http.StatusUnauthorized)
 	if strings.Contains(rec.Body.String(), long) {
 		t.Fatal("the page repeats an oversized username")
+	}
+}
+
+func TestUntrustedForwardingHeaderWarnsOnce(t *testing.T) {
+	var logs bytes.Buffer
+	oldLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = oldLogger })
+
+	w := gatedWeb(t)
+	w.SetTrustedProxies(DefaultTrustedProxies)
+	warned := func(peer, xff string) int {
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		req.RemoteAddr = peer
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		w.warnUntrustedProxy(req)
+		return strings.Count(logs.String(), "--trusted-proxies")
+	}
+	if n := warned("127.0.0.1:5000", "203.0.113.5"); n != 0 {
+		t.Fatalf("a trusted proxy warned %d times", n)
+	}
+	if n := warned("203.0.113.9:5000", ""); n != 0 {
+		t.Fatalf("a direct client warned %d times", n)
+	}
+	warned("172.18.0.1:5000", "203.0.113.5")
+	if n := warned("172.18.0.1:5000", "203.0.113.6"); n != 1 {
+		t.Fatalf("warnings = %d, want 1", n)
 	}
 }

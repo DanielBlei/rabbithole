@@ -179,7 +179,9 @@ type Web struct {
 	limiter  *loginLimiter
 	hashing  chan struct{}  // password-hash slots, hashSlots wide
 	trusted  []netip.Prefix // proxies whose forwarding headers are believed
-	dev      bool           // serve assets no-cache, for editing them live
+	// proxyWarned keeps the untrusted-proxy warning to one line per process.
+	proxyWarned sync.Once
+	dev         bool // serve assets no-cache, for editing them live
 
 	managedBy string // the --config file, "" without one
 
