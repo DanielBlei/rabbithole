@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -651,6 +652,15 @@ func parseGateForm(w http.ResponseWriter, r *http.Request) bool {
 	return err == nil
 }
 
+// echoName is what a refused form shows back as the username. One longer than
+// any account can have is dropped rather than repeated into the page.
+func echoName(name string) string {
+	if utf8.RuneCountInString(name) > store.MaxUsername {
+		return ""
+	}
+	return name
+}
+
 // handleLogin checks a login. Only the client's address and the outcome are
 // logged: never the username, which is where a password gets typed by mistake.
 func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -673,7 +683,7 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 	key := limitKey(client)
 	data := gateData{
 		Step:     "login",
-		Username: r.PostFormValue("username"),
+		Username: echoName(r.PostFormValue("username")),
 		Next:     safeNext(r.PostFormValue("next")),
 	}
 	release, ok := s.tryHash()
@@ -681,8 +691,12 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.busy(w, r, data)
 		return
 	}
+	// The slot is freed before anything is written, so a client that never
+	// reads its answer can't hold one. The defer covers a panic.
+	release = sync.OnceFunc(release)
 	defer release()
 	if wait, ok := s.limiter.begin(key); !ok {
+		release()
 		secs := int((wait + time.Second - 1) / time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		data.Error = "too many attempts, try again in " + waitPhrase(wait)
@@ -691,6 +705,7 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := s.db.VerifyLogin(r.Context(), r.PostFormValue("username"), r.PostFormValue("password"))
 	s.limiter.done(key, err == nil)
+	release()
 	if errors.Is(err, store.ErrBadCredentials) {
 		log.Warn().Str("ip", client).Msg("login failed")
 		data.Error, data.BadLogin = "wrong username or password", true
@@ -788,7 +803,7 @@ func (s *Web) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := r.PostFormValue("username")
-	data := gateData{Step: "setup", Initial: st.Mode == store.AuthInitial, Username: username}
+	data := gateData{Step: "setup", Initial: st.Mode == store.AuthInitial, Username: echoName(username)}
 	if r.PostFormValue("password") != r.PostFormValue("confirm") {
 		data.Error = "the two passwords don't match"
 		s.renderGate(w, r, http.StatusBadRequest, data)

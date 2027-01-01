@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -374,5 +376,38 @@ func TestAllowedHosts(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("%s Host %q = %d, want %d", tt.path, tt.host, rec.Code, tt.want)
 		}
+	}
+}
+
+func TestOversizedUploadLeavesNoTempFile(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	s, db := newTestServer(t)
+	if err := db.DisableAuth(context.Background()); err != nil {
+		t.Fatalf("DisableAuth: %v", err)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", "big")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := part.Write(make([]byte, 40<<20)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/todos", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	s.Routes().ServeHTTP(httptest.NewRecorder(), req)
+
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("%d temp files left behind", len(left))
 	}
 }

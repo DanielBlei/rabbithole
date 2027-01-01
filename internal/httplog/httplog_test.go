@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +204,14 @@ func TestRequestIDsAreDistinct(t *testing.T) {
 	second := capture(t, httptest.NewRequest(http.MethodGet, "/feed", nil), h)
 	if first["req"] == second["req"] {
 		t.Errorf("both requests logged req=%v, want distinct ids", first["req"])
+	}
+}
+
+func TestClipBoundsTheLoggedPath(t *testing.T) {
+	if got := clip("/feed"); got != "/feed" {
+		t.Fatalf("clip = %q", got)
+	}
+	if got := clip("/" + strings.Repeat("a", 1<<16)); len(got) != maxLoggedPath+3 {
+		t.Fatalf("len = %d, want %d", len(got), maxLoggedPath+3)
 	}
 }

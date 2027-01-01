@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/DanielBlei/rabbithole/internal/config"
+	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
 // browser drives a gated handler the way one browser would, carrying the
@@ -779,5 +780,50 @@ func TestAuthScreensBoundTheRequestBody(t *testing.T) {
 				wantStatus(t, rec, http.StatusRequestEntityTooLarge)
 			})
 		}
+	}
+}
+
+// slotWriter records how many hash slots are held while the answer is written.
+type slotWriter struct {
+	*httptest.ResponseRecorder
+	slots chan struct{}
+	held  int
+}
+
+func (sw *slotWriter) Write(b []byte) (int, error) {
+	sw.held = max(sw.held, len(sw.slots))
+	return sw.ResponseRecorder.Write(b)
+}
+
+func TestLoginAnswersHoldNoHashSlot(t *testing.T) {
+	w := gatedWeb(t)
+	h := w.Gate(w.Routes())
+	form := url.Values{"username": {"alice"}, "password": {"wrong"}}.Encode()
+	seen := map[int]bool{}
+	for range 20 {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		sw := &slotWriter{ResponseRecorder: httptest.NewRecorder(), slots: w.hashing}
+		h.ServeHTTP(sw, req)
+		if sw.held != 0 {
+			t.Fatalf("status %d was written with %d hash slots held", sw.Code, sw.held)
+		}
+		seen[sw.Code] = true
+		if sw.Code == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if !seen[http.StatusUnauthorized] || !seen[http.StatusTooManyRequests] {
+		t.Fatalf("statuses seen = %v, want both 401 and 429", seen)
+	}
+}
+
+func TestLoginDoesNotEchoAnOversizedUsername(t *testing.T) {
+	b := newBrowser(t, gatedWeb(t))
+	long := strings.Repeat("z", store.MaxUsername+1)
+	rec := b.login(long, "wrong")
+	wantStatus(t, rec, http.StatusUnauthorized)
+	if strings.Contains(rec.Body.String(), long) {
+		t.Fatal("the page repeats an oversized username")
 	}
 }

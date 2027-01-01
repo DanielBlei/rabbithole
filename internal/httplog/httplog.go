@@ -63,13 +63,23 @@ func Middleware(logger zerolog.Logger) func(http.Handler) http.Handler {
 
 			reqLog.WithLevel(levelFor(rec.status, st.quiet.Load())).
 				Str("method", r.Method).
-				Str("path", r.URL.Path).
+				Str("path", clip(r.URL.Path)).
 				Int("status", rec.status).
 				Int64("bytes", rec.bytes).
 				Float64("dur_ms", durMS(time.Since(start))).
 				Msg("request")
 		})
 	}
+}
+
+// maxLoggedPath keeps a made-up URL from filling the log.
+const maxLoggedPath = 256
+
+func clip(path string) string {
+	if len(path) <= maxLoggedPath {
+		return path
+	}
+	return path[:maxLoggedPath] + "..."
 }
 
 // durMS reports d in milliseconds to one decimal. Anything finer is noise in an
