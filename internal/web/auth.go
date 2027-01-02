@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -321,6 +322,34 @@ func (s *Web) clientAddr(r *http.Request) string {
 	return client.String()
 }
 
+// maxProxyWarnings is how many distinct addresses get the untrusted-proxy
+// warning. More than one, so a client sending the header can't use up the line a
+// real proxy needs.
+const maxProxyWarnings = 5
+
+// warnUntrustedProxy says so, once per address, when forwarding headers arrive
+// from a peer that is not trusted. Behind an unlisted proxy every client has its
+// address, so a few bad logins by anyone lock everyone out. Any client can send
+// the header, so the line asks the operator to check before trusting it.
+func (s *Web) warnUntrustedProxy(r *http.Request) {
+	peer, ok := peerAddr(r)
+	if !ok || s.trusts(peer) || r.Header.Get("X-Forwarded-For") == "" {
+		return
+	}
+	s.proxyMu.Lock()
+	defer s.proxyMu.Unlock()
+	if s.proxyWarned[peer] || len(s.proxyWarned) >= maxProxyWarnings {
+		return
+	}
+	if s.proxyWarned == nil {
+		s.proxyWarned = map[netip.Addr]bool{}
+	}
+	s.proxyWarned[peer] = true
+	log.Warn().Str("peer", peer.String()).
+		Msg("ignoring X-Forwarded-For from an untrusted address. Only if you know it is your proxy, " +
+			"add it to --trusted-proxies, or all its clients share one login lockout")
+}
+
 // isHTTPS reports whether the browser reached us over TLS: directly, or
 // through a trusted proxy that says it terminated TLS.
 func (s *Web) isHTTPS(r *http.Request) bool {
@@ -495,10 +524,15 @@ func nextQuery(target string) string {
 	return "?next=" + url.QueryEscape(target)
 }
 
+// maxNextPath bounds the return address, which the login form posts back and so
+// counts against gateFormLimit.
+const maxNextPath = 4 << 10
+
 // safeNext keeps a post-login redirect on this site: a path, never a URL with
 // a host of its own, and never back to the auth screens.
 func safeNext(target string) string {
-	if target == "" || target[0] != '/' || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
+	if target == "" || len(target) > maxNextPath || target[0] != '/' || strings.HasPrefix(target, "//") ||
+		strings.HasPrefix(target, "/\\") {
 		return "/"
 	}
 	u, err := url.Parse(target)
@@ -625,6 +659,41 @@ func (s *Web) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// gateFormLimit bounds the login and setup bodies, which anyone who can reach
+// the server may post: a few short fields, with room for a long password.
+const gateFormLimit = 32 << 10
+
+// parseBoundedForm reads a form within limit, answering the request itself when
+// it can't. Both encodings are parsed here because FormValue and PostFormValue
+// drop parse errors, which reads an oversized form as an empty one, and would
+// parse a multipart body on their own without a total limit.
+func parseBoundedForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	err := r.ParseForm()
+	if err == nil {
+		if err = r.ParseMultipartForm(limit); errors.Is(err, http.ErrNotMultipart) {
+			err = nil
+		}
+	}
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+	case err != nil:
+		http.Error(w, "bad form", http.StatusBadRequest)
+	}
+	return err == nil
+}
+
+// echoName is what a refused form shows back as the username. One longer than
+// any account can have is dropped rather than repeated into the page.
+func echoName(name string) string {
+	if utf8.RuneCountInString(name) > store.MaxUsername {
+		return ""
+	}
+	return name
+}
+
 // handleLogin checks a login. Only the client's address and the outcome are
 // logged: never the username, which is where a password gets typed by mistake.
 func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -640,11 +709,15 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
+	if !parseBoundedForm(w, r, gateFormLimit) {
+		return
+	}
+	s.warnUntrustedProxy(r)
 	client := s.clientAddr(r)
 	key := limitKey(client)
 	data := gateData{
 		Step:     "login",
-		Username: r.PostFormValue("username"),
+		Username: echoName(r.PostFormValue("username")),
 		Next:     safeNext(r.PostFormValue("next")),
 	}
 	release, ok := s.tryHash()
@@ -652,8 +725,12 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.busy(w, r, data)
 		return
 	}
+	// The slot is freed before anything is written, so a client that never
+	// reads its answer can't hold one. The defer covers a panic.
+	release = sync.OnceFunc(release)
 	defer release()
 	if wait, ok := s.limiter.begin(key); !ok {
+		release()
 		secs := int((wait + time.Second - 1) / time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		data.Error = "too many attempts, try again in " + waitPhrase(wait)
@@ -662,6 +739,7 @@ func (s *Web) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := s.db.VerifyLogin(r.Context(), r.PostFormValue("username"), r.PostFormValue("password"))
 	s.limiter.done(key, err == nil)
+	release()
 	if errors.Is(err, store.ErrBadCredentials) {
 		log.Warn().Str("ip", client).Msg("login failed")
 		data.Error, data.BadLogin = "wrong username or password", true
@@ -736,6 +814,9 @@ func (s *Web) handleSetup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	if !parseBoundedForm(w, r, gateFormLimit) {
+		return
+	}
 	ctx := r.Context()
 	if r.PostFormValue("action") == "open" {
 		if st.Mode == store.AuthInitial {
@@ -756,7 +837,7 @@ func (s *Web) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := r.PostFormValue("username")
-	data := gateData{Step: "setup", Initial: st.Mode == store.AuthInitial, Username: username}
+	data := gateData{Step: "setup", Initial: st.Mode == store.AuthInitial, Username: echoName(username)}
 	if r.PostFormValue("password") != r.PostFormValue("confirm") {
 		data.Error = "the two passwords don't match"
 		s.renderGate(w, r, http.StatusBadRequest, data)

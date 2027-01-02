@@ -81,6 +81,10 @@ const (
 	shutdownTimeout   = 5 * time.Second   // how long we wait for in-flight requests on Ctrl+C
 )
 
+// maxHeaderBytes bounds a request's line and headers, which are read before any
+// login is checked. The default is 1 MiB.
+const maxHeaderBytes = 64 << 10
+
 // browsableAddr turns a listen address into one you can paste in a browser,
 // naming the host when the address only gives a port (":8080").
 func browsableAddr(addr string) string {
@@ -254,6 +258,7 @@ func newHTTPServer(addr string, h http.Handler, tlsConfig *tls.Config) *http.Ser
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		TLSConfig:         tlsConfig,
 	}
 }

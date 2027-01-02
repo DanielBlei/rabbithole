@@ -311,6 +311,9 @@ func (s *Web) handleSetTodoTags(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid todo id", http.StatusBadRequest)
 		return
 	}
+	if !parseBoundedForm(w, r, editFormLimit) {
+		return
+	}
 	if _, err := s.db.SetTodoTags(r.Context(), id, parseTags(r.FormValue("tags"))); err != nil {
 		httpTodoError(w, err)
 		return

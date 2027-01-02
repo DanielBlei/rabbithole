@@ -4,19 +4,27 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+
 	"github.com/DanielBlei/rabbithole/internal/config"
+	"github.com/DanielBlei/rabbithole/internal/store"
 )
 
 // browser drives a gated handler the way one browser would, carrying the
@@ -742,5 +750,199 @@ func TestSessionCookieIsSecureBehindTLS(t *testing.T) {
 	direct.login("alice", "correct horse")
 	if direct.cookie == nil || direct.cookie.Secure {
 		t.Fatalf("cookie from an untrusted peer = %+v, want not Secure", direct.cookie)
+	}
+}
+
+func TestAuthScreensBoundTheRequestBody(t *testing.T) {
+	big := strings.Repeat("a", 1<<20)
+	urlencoded := url.Values{"username": {"alice"}, "password": {big}}.Encode()
+	var multi bytes.Buffer
+	mw := multipart.NewWriter(&multi)
+	if err := mw.WriteField("password", big); err != nil {
+		t.Fatalf("WriteField: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	for _, page := range []struct {
+		path string
+		web  func(*testing.T) *Web
+	}{
+		{"/login", gatedWeb},
+		{"/setup", newTestWeb},
+	} {
+		for _, body := range []struct{ name, contentType, data string }{
+			{"urlencoded", "application/x-www-form-urlencoded", urlencoded},
+			{"multipart", mw.FormDataContentType(), multi.String()},
+		} {
+			t.Run(page.path+" "+body.name, func(t *testing.T) {
+				w := page.web(t)
+				req := httptest.NewRequest(http.MethodPost, page.path, strings.NewReader(body.data))
+				req.Header.Set("Content-Type", body.contentType)
+				rec := httptest.NewRecorder()
+				w.Gate(w.Routes()).ServeHTTP(rec, req)
+				wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+			})
+		}
+	}
+}
+
+// slotWriter records how many hash slots are held while the answer is written.
+type slotWriter struct {
+	*httptest.ResponseRecorder
+	slots chan struct{}
+	held  int
+}
+
+func (sw *slotWriter) Write(b []byte) (int, error) {
+	sw.held = max(sw.held, len(sw.slots))
+	return sw.ResponseRecorder.Write(b)
+}
+
+func TestLoginAnswersHoldNoHashSlot(t *testing.T) {
+	w := gatedWeb(t)
+	h := w.Gate(w.Routes())
+	form := url.Values{"username": {"alice"}, "password": {"wrong"}}.Encode()
+	seen := map[int]bool{}
+	for range 20 {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		sw := &slotWriter{ResponseRecorder: httptest.NewRecorder(), slots: w.hashing}
+		h.ServeHTTP(sw, req)
+		if sw.held != 0 {
+			t.Fatalf("status %d was written with %d hash slots held", sw.Code, sw.held)
+		}
+		seen[sw.Code] = true
+		if sw.Code == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if !seen[http.StatusUnauthorized] || !seen[http.StatusTooManyRequests] {
+		t.Fatalf("statuses seen = %v, want both 401 and 429", seen)
+	}
+}
+
+func TestLoginDoesNotEchoAnOversizedUsername(t *testing.T) {
+	b := newBrowser(t, gatedWeb(t))
+	long := strings.Repeat("z", store.MaxUsername+1)
+	rec := b.login(long, "wrong")
+	wantStatus(t, rec, http.StatusUnauthorized)
+	if strings.Contains(rec.Body.String(), long) {
+		t.Fatal("the page repeats an oversized username")
+	}
+}
+
+func TestUntrustedForwardingHeaderWarnsOnce(t *testing.T) {
+	var logs bytes.Buffer
+	oldLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = oldLogger })
+
+	w := gatedWeb(t)
+	w.SetTrustedProxies(DefaultTrustedProxies)
+	warned := func(peer, xff string) int {
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		req.RemoteAddr = peer
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		w.warnUntrustedProxy(req)
+		return strings.Count(logs.String(), "--trusted-proxies")
+	}
+	if n := warned("127.0.0.1:5000", "203.0.113.5"); n != 0 {
+		t.Fatalf("a trusted proxy warned %d times", n)
+	}
+	if n := warned("203.0.113.9:5000", ""); n != 0 {
+		t.Fatalf("a direct client warned %d times", n)
+	}
+	warned("172.18.0.1:5000", "203.0.113.5")
+	if n := warned("172.18.0.1:5000", "203.0.113.6"); n != 1 {
+		t.Fatalf("one peer warned %d times, want 1", n)
+	}
+	// A second address still gets its line, up to the cap.
+	if n := warned("172.18.0.2:5000", "203.0.113.5"); n != 2 {
+		t.Fatalf("warnings = %d, want 2", n)
+	}
+	for i := 3; i < 20; i++ {
+		warned(fmt.Sprintf("172.18.0.%d:5000", i), "203.0.113.5")
+	}
+	if n := warned("172.18.0.99:5000", "203.0.113.5"); n != maxProxyWarnings {
+		t.Fatalf("warnings = %d, want %d", n, maxProxyWarnings)
+	}
+}
+
+func TestOversizedSavesClearNothing(t *testing.T) {
+	w := newTestWeb(t)
+	ctx := context.Background()
+	note := "keep me"
+	if err := w.db.UpdateUserStateByID(ctx, "a", store.UserPatch{UserNote: &note}); err != nil {
+		t.Fatalf("UpdateUserStateByID: %v", err)
+	}
+	todo, err := w.db.AddTodo(ctx, "t", "", nil, []string{"keep"})
+	if err != nil {
+		t.Fatalf("AddTodo: %v", err)
+	}
+
+	big := strings.Repeat("a", editFormLimit+1)
+	for path, field := range map[string]string{
+		"/items/a/note":                        "note",
+		fmt.Sprintf("/todos/%d/tags", todo.ID): "tags",
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{field: {big}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		w.Routes().ServeHTTP(rec, req)
+		wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+	}
+
+	item, err := w.db.GetByID(ctx, "a")
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if item.UserNote == nil || *item.UserNote != note {
+		t.Errorf("note = %v, want %q", item.UserNote, note)
+	}
+	after, err := w.db.GetTodo(ctx, todo.ID)
+	if err != nil {
+		t.Fatalf("GetTodo: %v", err)
+	}
+	if !slices.Equal(after.Tags, todo.Tags) {
+		t.Errorf("tags = %v, want %v", after.Tags, todo.Tags)
+	}
+}
+
+func TestOversizedToggleKeepsTheFeedEnabled(t *testing.T) {
+	w, db := sourcesTestWeb(t, config.FeedsDoc{Feeds: []config.Feed{{Name: "Alpha", URL: "https://alpha.test/feed"}}})
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("enabled", onChoice); err != nil {
+		t.Fatalf("WriteField: %v", err)
+	}
+	file, err := form.CreateFormFile("f", "f")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := file.Write(make([]byte, editFormLimit)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/sources/feed/"+feedID(t, db, "Alpha")+"/enabled", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	rec := httptest.NewRecorder()
+	w.Routes().ServeHTTP(rec, req)
+	wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+
+	if got := mustFeeds(t, db)[0].Enabled; got != nil && !*got {
+		t.Fatal("an oversized request disabled the feed")
+	}
+}
+
+func TestALongReturnAddressIsDropped(t *testing.T) {
+	if got := safeNext("/?q=" + strings.Repeat("a", maxNextPath)); got != "/" {
+		t.Fatalf("safeNext kept a %d byte address", len(got))
 	}
 }

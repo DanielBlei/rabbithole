@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +204,29 @@ func TestRequestIDsAreDistinct(t *testing.T) {
 	second := capture(t, httptest.NewRequest(http.MethodGet, "/feed", nil), h)
 	if first["req"] == second["req"] {
 		t.Errorf("both requests logged req=%v, want distinct ids", first["req"])
+	}
+}
+
+func TestClipBoundsTheLoggedPath(t *testing.T) {
+	if got := clip("/feed", maxLoggedPath); got != "/feed" {
+		t.Fatalf("clip = %q", got)
+	}
+}
+
+func TestAccessLogClipsThePath(t *testing.T) {
+	long := "/" + strings.Repeat("a", 1<<16)
+	event := capture(t, httptest.NewRequest(http.MethodGet, long, nil), func(http.ResponseWriter, *http.Request) {})
+	if want := long[:maxLoggedPath] + "..."; event["path"] != want {
+		t.Errorf("path = %v, want %q", event["path"], want)
+	}
+}
+
+func TestAccessLogClipsTheMethod(t *testing.T) {
+	var buf bytes.Buffer
+	h := Middleware(zerolog.New(&buf))(http.NotFoundHandler())
+	long := strings.Repeat("M", 1<<16)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(long, "/", nil))
+	if strings.Contains(buf.String(), long[:maxLoggedMethod+1]) {
+		t.Fatal("the log holds the whole method")
 	}
 }

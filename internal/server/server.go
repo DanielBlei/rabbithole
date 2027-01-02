@@ -126,10 +126,13 @@ func (s *Server) Routes() http.Handler {
 	root.Handle("GET /healthz", httplog.QuietHandler(http.HandlerFunc(s.handleHealthz)))
 	root.Handle("GET /readyz", httplog.QuietHandler(http.HandlerFunc(s.handleReadyz)))
 	root.Handle("/", w.Gate(app))
+	// The outer bound on any body, for handlers that set no tighter one. It is
+	// below what ParseMultipartForm holds in memory, so no upload reaches disk.
+	bounded := http.MaxBytesHandler(root, maxRequestBody)
 	// Cross-origin protection refuses state-changing requests another site's
 	// page makes on a logged-in browser's behalf; SameSite=Lax on the session
 	// cookie is the second line.
-	protected := http.NewCrossOriginProtection().Handler(root)
+	protected := http.NewCrossOriginProtection().Handler(bounded)
 	// A loopback listener, or one given allowed hosts, answers only to those
 	// names: a page on another domain that rebinds its DNS to this machine
 	// would otherwise read the app as same-origin.
@@ -140,6 +143,11 @@ func (s *Server) Routes() http.Handler {
 	// are the bytes that went on the wire rather than the ones a handler wrote.
 	return httplog.Middleware(s.log)(httpgzip.Middleware(protected))
 }
+
+// maxRequestBody fits the largest form the app accepts, a bulk item action. It
+// also replaces net/http's 10 MiB cap on urlencoded forms, which does not apply
+// to a body that is already limited.
+const maxRequestBody = 16 << 20
 
 // loopbackAddr reports whether a listen address binds only the loopback
 // interface. A bare port or an unspecified address binds every interface.
