@@ -465,6 +465,10 @@ func enabledOn(own *bool, defaults config.FeedDefaults) bool {
 // is replaced. A request that sets undo=1 also gets a toast with an Undo.
 func (s *Web) handleSourceEnabled(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), r.PathValue("id")
+	// A body that fails to parse reads as "off", so it is refused instead.
+	if !parseBoundedForm(w, r, editFormLimit) {
+		return
+	}
 	on := r.FormValue("enabled") == onChoice
 	var flash flashData
 	if r.FormValue("undo") == "1" {

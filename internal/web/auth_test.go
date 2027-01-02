@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -873,13 +874,70 @@ func TestUntrustedForwardingHeaderWarnsOnce(t *testing.T) {
 
 func TestOversizedSavesClearNothing(t *testing.T) {
 	w := newTestWeb(t)
+	ctx := context.Background()
+	note := "keep me"
+	if err := w.db.UpdateUserStateByID(ctx, "a", store.UserPatch{UserNote: &note}); err != nil {
+		t.Fatalf("UpdateUserStateByID: %v", err)
+	}
+	todo, err := w.db.AddTodo(ctx, "t", "", nil, []string{"keep"})
+	if err != nil {
+		t.Fatalf("AddTodo: %v", err)
+	}
+
 	big := strings.Repeat("a", editFormLimit+1)
-	for path, field := range map[string]string{"/items/1/note": "note", "/todos/1/tags": "tags"} {
+	for path, field := range map[string]string{
+		"/items/a/note":                        "note",
+		fmt.Sprintf("/todos/%d/tags", todo.ID): "tags",
+	} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{field: {big}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		w.Routes().ServeHTTP(rec, req)
 		wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+	}
+
+	item, err := w.db.GetByID(ctx, "a")
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if item.UserNote == nil || *item.UserNote != note {
+		t.Errorf("note = %v, want %q", item.UserNote, note)
+	}
+	after, err := w.db.GetTodo(ctx, todo.ID)
+	if err != nil {
+		t.Fatalf("GetTodo: %v", err)
+	}
+	if !slices.Equal(after.Tags, todo.Tags) {
+		t.Errorf("tags = %v, want %v", after.Tags, todo.Tags)
+	}
+}
+
+func TestOversizedToggleKeepsTheFeedEnabled(t *testing.T) {
+	w, db := sourcesTestWeb(t, config.FeedsDoc{Feeds: []config.Feed{{Name: "Alpha", URL: "https://alpha.test/feed"}}})
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("enabled", onChoice); err != nil {
+		t.Fatalf("WriteField: %v", err)
+	}
+	file, err := form.CreateFormFile("f", "f")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := file.Write(make([]byte, editFormLimit)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/sources/feed/"+feedID(t, db, "Alpha")+"/enabled", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	rec := httptest.NewRecorder()
+	w.Routes().ServeHTTP(rec, req)
+	wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+
+	if got := mustFeeds(t, db)[0].Enabled; got != nil && !*got {
+		t.Fatal("an oversized request disabled the feed")
 	}
 }
 

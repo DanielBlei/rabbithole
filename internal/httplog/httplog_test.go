@@ -211,8 +211,13 @@ func TestClipBoundsTheLoggedPath(t *testing.T) {
 	if got := clip("/feed", maxLoggedPath); got != "/feed" {
 		t.Fatalf("clip = %q", got)
 	}
-	if got := clip("/"+strings.Repeat("a", 1<<16), maxLoggedPath); len(got) != maxLoggedPath+3 {
-		t.Fatalf("len = %d, want %d", len(got), maxLoggedPath+3)
+}
+
+func TestAccessLogClipsThePath(t *testing.T) {
+	long := "/" + strings.Repeat("a", 1<<16)
+	event := capture(t, httptest.NewRequest(http.MethodGet, long, nil), func(http.ResponseWriter, *http.Request) {})
+	if want := long[:maxLoggedPath] + "..."; event["path"] != want {
+		t.Errorf("path = %v, want %q", event["path"], want)
 	}
 }
 
